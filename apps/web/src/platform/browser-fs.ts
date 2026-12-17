@@ -1,0 +1,91 @@
+import { type DirEntry, normalizePath, type VaultFS } from "@appreader/core";
+
+/**
+ * VaultFS over a browser FileSystemDirectoryHandle. Works for:
+ * - a real folder picked with showDirectoryPicker() (Chrome/Edge desktop)
+ * - the browser's private storage, OPFS (navigator.storage.getDirectory())
+ */
+export class BrowserFS implements VaultFS {
+  constructor(
+    private readonly root: FileSystemDirectoryHandle,
+    readonly name: string = root.name || "Browser storage",
+  ) {}
+
+  async readText(path: string): Promise<string> {
+    return (await this.file(path)).text();
+  }
+
+  async writeText(path: string, data: string): Promise<void> {
+    await this.write(path, data);
+  }
+
+  async readBinary(path: string): Promise<Uint8Array> {
+    return new Uint8Array(await (await this.file(path)).arrayBuffer());
+  }
+
+  async writeBinary(path: string, data: Uint8Array): Promise<void> {
+    await this.write(path, data);
+  }
+
+  async list(dir: string): Promise<DirEntry[]> {
+    const handle = await this.dir(dir, false).catch(() => null);
+    if (!handle) return [];
+    const out: DirEntry[] = [];
+    for await (const [name, entry] of handle.entries()) {
+      out.push({ name, kind: entry.kind === "directory" ? "directory" : "file" });
+    }
+    return out;
+  }
+
+  async exists(path: string): Promise<boolean> {
+    const { parent, name } = await this.split(path).catch(() => ({ parent: null, name: "" }));
+    if (!parent) return normalizePath(path) === "";
+    for (const get of [() => parent.getFileHandle(name), () => parent.getDirectoryHandle(name)]) {
+      try {
+        await get();
+        return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  async mkdir(path: string): Promise<void> {
+    await this.dir(path, true);
+  }
+
+  async remove(path: string): Promise<void> {
+    const { parent, name } = await this.split(path);
+    await parent.removeEntry(name, { recursive: true });
+  }
+
+  private async write(path: string, data: string | Uint8Array): Promise<void> {
+    const { parent, name } = await this.split(path);
+    const handle = await parent.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(typeof data === "string" ? data : new Blob([data as Uint8Array<ArrayBuffer>]));
+    } finally {
+      await writable.close();
+    }
+  }
+
+  private async file(path: string): Promise<File> {
+    const { parent, name } = await this.split(path);
+    return (await parent.getFileHandle(name)).getFile();
+  }
+
+  private async dir(path: string, create: boolean): Promise<FileSystemDirectoryHandle> {
+    let handle = this.root;
+    for (const seg of normalizePath(path).split("/").filter(Boolean)) {
+      handle = await handle.getDirectoryHandle(seg, { create });
+    }
+    return handle;
+  }
+
+  private async split(path: string): Promise<{ parent: FileSystemDirectoryHandle; name: string }> {
+    const segs = normalizePath(path).split("/");
+    const name = segs.pop();
+    if (!name) throw new Error("Empty path");
+    return { parent: await this.dir(segs.join("/"), false), name };
+  }
+}

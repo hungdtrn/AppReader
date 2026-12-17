@@ -1,0 +1,16 @@
+{
+  "name": "@appreader/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test": "echo 'desktop shell has no tests'",
+    "typecheck": "echo 'desktop shell has no TypeScript'"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { parseMarkdown, stringifyMarkdown } from "./frontmatter";
+import { MemoryFS } from "./memory-fs";
+import { extname, joinPath, normalizePath, safeFileName } from "./paths";
+import { Vault } from "./vault";
+
+describe("paths", () => {
+  it("normalises and joins", () => {
+    expect(joinPath("books", "./a", "", "b.md")).toBe("books/a/b.md");
+    expect(normalizePath("\\notes\\x/../y.md/")).toBe("notes/y.md");
+    expect(() => normalizePath("../etc/passwd")).toThrow();
+  });
+
+  it("gets extensions", () => {
+    expect(extname("documents/Book.EPUB")).toBe("epub");
+    expect(extname(".hidden")).toBe("");
+  });
+
+  it("makes safe file names and keeps Unicode", () => {
+    expect(safeFileName('a/b: c?*"<>|.')).toBe("a b c");
+    expect(safeFileName("Bản đồ không phải lãnh thổ")).toBe("Bản đồ không phải lãnh thổ");
+    expect(safeFileName("   ")).toBe("Untitled");
+  });
+});
+
+describe("frontmatter", () => {
+  it("round-trips data and body", () => {
+    const text = stringifyMarkdown({ id: "n_1", tags: ["a", "b"], skip: undefined }, "# Hi\n\nbody\n");
+    expect(text).toBe("---\nid: n_1\ntags:\n  - a\n  - b\n---\n\n# Hi\n\nbody\n");
+    const parsed = parseMarkdown(text);
+    expect(parsed.data).toEqual({ id: "n_1", tags: ["a", "b"] });
+    expect(parsed.body).toBe("\n# Hi\n\nbody\n");
+  });
+
+  it("handles files without frontmatter or with broken YAML", () => {
+    expect(parseMarkdown("just text")).toEqual({ data: {}, body: "just text" });
+    const broken = "---\n: : [\n---\nbody";
+    expect(parseMarkdown(broken).body).toBe(broken);
+  });
+});
+
+describe("Vault", () => {
+  it("creates the vault layout", async () => {
+    const fs = new MemoryFS();
+    await Vault.open(fs);
+    for (const dir of ["documents", "notes", "books", ".appreader"]) expect(await fs.exists(dir)).toBe(true);
+    expect(await fs.exists(".appreader/vault.json")).toBe(true);
+  });
+
+  it("imports a book and lists it", async () => {
+    const vault = await Vault.open(new MemoryFS());
+    const doc = await vault.importDocument("My Book.epub", new Uint8Array([1, 2, 3]));
+    expect(doc).toMatchObject({ format: "epub", title: "My Book", source: "documents/My Book.epub", notePath: "books/My Book.md" });
+    expect(doc.id).toMatch(/^d_[0-9a-z]{10}$/);
+
+    const docs = await vault.listDocuments();
+    expect(docs).toEqual([doc]);
+    expect(await vault.fs.readBinary(doc.source)).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("does not overwrite files with the same name", async () => {
+    const vault = await Vault.open(new MemoryFS());
+    const a = await vault.importDocument("Same.pdf", new Uint8Array([1]));
+    const b = await vault.importDocument("Same.pdf", new Uint8Array([2]));
+    expect(a.source).toBe("documents/Same.pdf");
+    expect(b.source).toBe("documents/Same (2).pdf");
+    expect(b.notePath).toBe("books/Same (2).md");
+    expect(await vault.listDocuments()).toHaveLength(2);
+  });
+
+  it("rejects unsupported formats", async () => {
+    const vault = await Vault.open(new MemoryFS());
+    await expect(vault.importDocument("notes.docx", new Uint8Array())).rejects.toThrow(/Unsupported/);
+  });
+
+  it("adopts book files copied into documents/ by hand, once", async () => {
+    const fs = new MemoryFS();
+    const vault = await Vault.open(fs);
+    await fs.writeBinary("documents/Dropped In.pdf", new Uint8Array([9]));
+    await fs.writeBinary("documents/readme.txt", new Uint8Array([9]));
+
+    const first = await vault.listDocuments();
+    expect(first.map((d) => d.title)).toEqual(["Dropped In"]);
+    expect(await fs.exists("books/Dropped In.md")).toBe(true);
+
+    const second = await vault.listDocuments();
+    expect(second).toEqual(first);
+  });
+
+  it("reads book notes edited by hand (e.g. in Obsidian)", async () => {
+    const fs = new MemoryFS();
+    const vault = await Vault.open(fs);
+    await fs.writeBinary("documents/x.epub", new Uint8Array());
+    await fs.writeText(
+      "books/X.md",
+      "---\nid: d_abc\ntype: document\ntitle: Science and Sanity\nauthor: Korzybski\nsource: documents/x.epub\nprogress: 0.4\nadded: 2026-12-01\n---\n\n# Notes\n",
+    );
+    await fs.writeText("books/Not a book.md", "# just a note\n");
+
+    const docs = await vault.listDocuments();
+    expect(docs).toHaveLength(1);
+    expect(docs[0]).toMatchObject({ id: "d_abc", format: "epub", title: "Science and Sanity", author: "Korzybski", progress: 0.4, added: "2026-12-01" });
+  });
+});

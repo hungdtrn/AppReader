@@ -19,14 +19,14 @@ One TypeScript codebase for web and installed apps.
 |---|---|
 | Language | TypeScript first. Slow parts (indexing, sync, PDF) may move to Rust later, once measured |
 | UI | React + TypeScript + Vite |
-| Web | PWA (installable web app). SQLite WASM stored in OPFS (the browser's private file storage) |
-| Desktop | Tauri 2 around the same UI. Native SQLite and a real vault folder |
-| Mobile | Later: Tauri mobile or Capacitor around the same UI |
+| Web | The same UI in Chrome/Edge, opening a real vault folder (File System Access API); browser storage (OPFS) for trying it out |
+| Desktop (main v1 target) | Tauri 2 around the same UI, for Windows, macOS and Linux. Native file access to the vault folder |
+| Mobile | v2: Tauri mobile or Capacitor around the same UI |
 | Reader | foliate-js (MIT), a browser JS library: EPUB/MOBI/FB2/CBZ, plus PDF via pdf.js |
 | Search index | SQLite FTS5 (BM25) + sqlite-vec (vectors) |
 | Embeddings | Transformers.js (local, also runs in the browser) or an API |
 | LLM | Provider-agnostic (Claude, OpenAI, Ollama, …) |
-| Sync | A small sync server holding the vault (needed for web). Desktop can mirror the vault to a local folder |
+| Sync | v1: any folder-sync tool (iCloud, Dropbox, Syncthing, Git). v2: a small sync server, needed for the phone app |
 
 ### Project layout (proposed)
 
@@ -202,14 +202,25 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 | Highlight → Markdown note | Graph view |
 | Related list with linking, Load more and search | Spaced-repetition review |
 | Companion panel: shared Ask/Search box | Mobile apps |
-| Web + desktop | Rust core, CRDT merging |
+| Desktop (Windows, macOS, Linux) + web in Chrome/Edge | Sync server, Rust core, CRDT merging |
 
-## Open questions
+## Decisions since the first draft
 
-1. Web first or desktop first. This decides when the sync server is needed.
-2. AI provider for v1: your own API key, Ollama, or both.
-3. Embeddings: computed on the device or by an API.
-4. Whether the panel opens automatically when you highlight while it's closed.
+- **Desktop is the main v1 target** (Windows, macOS, Linux, through Tauri). The same UI also runs in Chrome/Edge, which can open a real vault folder. There is no server in v1.
+- **Phone app and sync server move to v2.** In v1, sync the vault folder with any folder-sync tool.
+- **Builds run on GitHub Actions:** checks run on every push, and installers are built for version tags.
+- **AI:** you bring your own API key. Claude is the default, plus any OpenAI-compatible endpoint (which also covers Ollama).
+- **Embeddings** are computed on the device with a multilingual model (e.g. `multilingual-e5-small`), so Vietnamese and English notes are searched together. An API is optional.
+- **Panel closed when you highlight:** on wide windows it opens automatically. On narrow windows, a "N related" hint appears next to the highlight.
+
+## v1 milestones
+
+1. Skeleton: monorepo, desktop shell, opening a vault, library, CI. ✅
+2. Reader: EPUB + PDF via foliate-js, remember your place, selection toolbar.
+3. Highlights: highlight → Markdown note, shown again on reopen, found again from the quote.
+4. Index: file watcher, chunking, FTS5 + sqlite-vec, hybrid search.
+5. Related list: shown after each highlight, click to link, Load more, search to link.
+6. Ask/Search box: chat with citations, scope, saving to a note.
 
 ## Prior art
 

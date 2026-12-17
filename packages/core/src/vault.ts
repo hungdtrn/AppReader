@@ -1,0 +1,155 @@
+import { parseMarkdown, stringifyMarkdown } from "./frontmatter";
+import type { VaultFS } from "./fs";
+import { newId } from "./ids";
+import { extname, joinPath, safeFileName, stripExtension } from "./paths";
+
+/** Book formats the reader will open (via foliate-js / pdf.js). */
+export const DOCUMENT_FORMATS = ["epub", "pdf", "mobi", "azw3", "fb2", "cbz"] as const;
+export type DocumentFormat = (typeof DOCUMENT_FORMATS)[number];
+
+export function isDocumentFormat(ext: string): ext is DocumentFormat {
+  return (DOCUMENT_FORMATS as readonly string[]).includes(ext);
+}
+
+export const VAULT_DIRS = {
+  documents: "documents",
+  notes: "notes",
+  books: "books",
+  app: ".appreader",
+} as const;
+
+const VAULT_MARKER = ".appreader/vault.json";
+
+/** A source you read. Stored as the frontmatter of its book note in books/. */
+export interface Document {
+  id: string;
+  format: DocumentFormat;
+  title: string;
+  author?: string;
+  /** Vault-relative path of the source file, e.g. "documents/book.epub". */
+  source: string;
+  /** Reading progress, 0–1. */
+  progress: number;
+  /** ISO date the document was added. */
+  added: string;
+  /** Vault-relative path of the book note. */
+  notePath: string;
+}
+
+interface BookNoteData {
+  id?: unknown;
+  type?: unknown;
+  format?: unknown;
+  title?: unknown;
+  author?: unknown;
+  source?: unknown;
+  progress?: unknown;
+  added?: unknown;
+}
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * A vault is a folder of plain files: the source of truth for documents and
+ * notes. See docs/DESIGN.md.
+ */
+export class Vault {
+  private constructor(readonly fs: VaultFS) {}
+
+  /** Opens a folder as a vault, creating the vault layout if it is missing. */
+  static async open(fs: VaultFS): Promise<Vault> {
+    for (const dir of Object.values(VAULT_DIRS)) await fs.mkdir(dir);
+    if (!(await fs.exists(VAULT_MARKER))) {
+      await fs.writeText(VAULT_MARKER, `${JSON.stringify({ version: 1, created: today() }, null, 2)}\n`);
+    }
+    return new Vault(fs);
+  }
+
+  get name(): string {
+    return this.fs.name;
+  }
+
+  /**
+   * Lists every document in the vault, sorted by title. Source files in
+   * documents/ without a book note (e.g. copied in by hand) get one created.
+   */
+  async listDocuments(): Promise<Document[]> {
+    const docs: Document[] = [];
+    const sources = new Set<string>();
+
+    for (const entry of await this.fs.list(VAULT_DIRS.books)) {
+      if (entry.kind !== "file" || extname(entry.name) !== "md") continue;
+      const notePath = joinPath(VAULT_DIRS.books, entry.name);
+      const doc = toDocument(parseMarkdown<BookNoteData>(await this.fs.readText(notePath)).data, notePath);
+      if (doc) {
+        docs.push(doc);
+        sources.add(doc.source);
+      }
+    }
+
+    for (const entry of await this.fs.list(VAULT_DIRS.documents)) {
+      if (entry.kind !== "file" || entry.name.startsWith(".")) continue;
+      const source = joinPath(VAULT_DIRS.documents, entry.name);
+      const format = extname(entry.name);
+      if (sources.has(source) || !isDocumentFormat(format)) continue;
+      docs.push(await this.createBookNote(source, format, stripExtension(entry.name)));
+    }
+
+    return docs.sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  /** Copies a book file into documents/ and creates its book note. */
+  async importDocument(fileName: string, data: Uint8Array): Promise<Document> {
+    const format = extname(fileName);
+    if (!isDocumentFormat(format)) {
+      throw new Error(`Unsupported file type ".${format}". Supported: ${DOCUMENT_FORMATS.join(", ")}`);
+    }
+    const base = safeFileName(stripExtension(fileName));
+    const source = await this.uniquePath(VAULT_DIRS.documents, base, format);
+    await this.fs.writeBinary(source, data);
+    return this.createBookNote(source, format, base);
+  }
+
+  private async createBookNote(source: string, format: DocumentFormat, title: string): Promise<Document> {
+    const notePath = await this.uniquePath(VAULT_DIRS.books, safeFileName(title), "md");
+    const doc: Document = { id: newId("d"), format, title, source, progress: 0, added: today(), notePath };
+    const data = {
+      id: doc.id,
+      type: "document",
+      format: doc.format,
+      title: doc.title,
+      author: doc.author,
+      source: doc.source,
+      progress: doc.progress,
+      added: doc.added,
+    };
+    await this.fs.writeText(notePath, stringifyMarkdown(data, `# ${title}\n`));
+    return doc;
+  }
+
+  /** Returns "dir/base.ext", or "dir/base (2).ext" etc. if that is taken. */
+  private async uniquePath(dir: string, base: string, ext: string): Promise<string> {
+    for (let i = 1; ; i++) {
+      const path = joinPath(dir, `${i === 1 ? base : `${base} (${i})`}.${ext}`);
+      if (!(await this.fs.exists(path))) return path;
+    }
+  }
+}
+
+function toDocument(data: BookNoteData, notePath: string): Document | null {
+  if (data.type !== "document" || typeof data.id !== "string" || typeof data.source !== "string") return null;
+  const format = typeof data.format === "string" ? data.format : extname(data.source);
+  if (!isDocumentFormat(format)) return null;
+  return {
+    id: data.id,
+    format,
+    title: typeof data.title === "string" && data.title ? data.title : stripExtension(notePath.split("/").pop() ?? ""),
+    author: typeof data.author === "string" ? data.author : undefined,
+    source: data.source,
+    progress: typeof data.progress === "number" ? data.progress : 0,
+    added: typeof data.added === "string" ? data.added : String(data.added ?? ""),
+    notePath,
+  };
+}

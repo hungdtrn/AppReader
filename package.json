@@ -1,0 +1,13 @@
+{
+  "name": "appreader",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm --filter @appreader/web dev",
+    "build": "pnpm --filter @appreader/web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "tauri": "pnpm --filter @appreader/desktop tauri"
+  }
+}
