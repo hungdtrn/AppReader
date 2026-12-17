@@ -530,7 +530,28 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D25 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  step("D25 Search internet answers with web citations, and saving keeps them as links", async () => {
+    await openBook("Maps and Territories");
+    await b.keys(["Control", "k"]);
+    await (await askBox()).setValue("How do maps compare to real land");
+    await (await b.$("button=Search internet")).click();
+    const lastDone = () => b.execute(() => [...document.querySelectorAll(".exchange")].at(-1)?.matches(".exchange.done:has(.ask-web-tag)") ?? false);
+    await waitFor(lastDone, { message: "web answer", timeout: 20000 });
+    // The new answer is scrolled into view.
+    assert.ok(await b.execute(() => { const t = document.querySelector(".ask-thread"); const x = [...document.querySelectorAll(".exchange")].at(-1); return x.getBoundingClientRect().top < t.getBoundingClientRect().bottom && x.getBoundingClientRect().top >= t.getBoundingClientRect().top - 1; }), "answer in view");
+    const req = ai.requests.at(-1);
+    assert.deepEqual(req.body.tools, [{ type: "web_search_20260318", name: "web_search", max_uses: 5 }]);
+    const webCite = (await b.$$(".exchange .cite")).at(-1);
+    await webCite.click();
+    await waitFor(async () => (await texts(".cite-preview .cite-url"))[0] === "https://atlas.example.com/scale", { message: "web preview" });
+    await (await b.$(".cite-preview").$("button=Close")).click();
+    await (await b.$$(".exchange")).at(-1).$("button=Save to note").then((e) => e.click());
+    await waitFor(() => /\[Why every map is a model\]\(https:\/\/maps\.example\.org\/models\)/.test(readNote(noteWithTitle("Maps and Territories"))), { message: "saved with links" });
+    await b.keys(["Control", "\\"]);
+    await backToLibrary();
+  });
+
+  step("D26 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

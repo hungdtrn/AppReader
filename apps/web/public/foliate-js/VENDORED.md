@@ -11,3 +11,10 @@ a runtime `import()` from `apps/web/src/reader/foliate.ts`.
 Only the library modules are copied (not its demo reader, tests or OPDS/dictionary
 helpers). Source maps for pdf.js were removed. Do not edit these files; to update,
 copy a newer commit and note it here.
+
+## Local patches
+
+- `paginator.js`, `View.render`: return when the section's document is gone.
+  A ResizeObserver callback can fire after a book is closed or another opens,
+  and `columnize` then threw "Cannot read properties of null (reading
+  'documentElement')". Re-apply this when updating.

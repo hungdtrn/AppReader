@@ -6,7 +6,8 @@
 import { normalizeText } from "./anchor";
 import { parseMarkdown } from "./frontmatter";
 
-export type ChunkKind = "book" | "highlight" | "note";
+/** "web": a page found by Search internet (never stored in the index). */
+export type ChunkKind = "book" | "highlight" | "note" | "web";
 
 export interface Chunk {
   /** Unique: `${sourceId}#${n}`. */

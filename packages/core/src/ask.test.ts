@@ -81,3 +81,24 @@ describe("discussion section", () => {
     expect(again?.related).toEqual(["Other"]);
   });
 });
+
+describe("web sources", () => {
+  it("number after the book sources and save as Markdown links", async () => {
+    const { webSource, answerForNote } = await import("./ask");
+    const page = webSource(3, { url: "https://www.example.org/maps", title: "Maps [explained]", citedText: "A map is a model." });
+    expect(page.n).toBe(3);
+    expect(page.hit.chunk).toMatchObject({ kind: "web", title: "Maps [explained]", section: "example.org", text: "A map is a model.", location: "https://www.example.org/maps" });
+    expect(answerForNote("Maps simplify [3].", [page])).toBe("Maps simplify [Maps explained](https://www.example.org/maps).");
+    expect(webSource(1, { url: "https://x.dev/a", title: null, citedText: "" }).hit.chunk.title).toBe("x.dev");
+  });
+});
+
+describe("citations after punctuation", () => {
+  it("move before the full stop", async () => {
+    const { splitCitations } = await import("./ask");
+    const join = (t: string) => splitCitations(t).map((p) => (p.type === "text" ? p.text : `<${p.n}>`)).join("");
+    expect(join("Maps leave out land. [3] [4] Smaller scales.")).toBe("Maps leave out land <3> <4>. Smaller scales.");
+    expect(join("Done. [5]")).toBe("Done <5>.");
+    expect(join("Maps leave things out [1].")).toBe("Maps leave things out <1>.");
+  });
+});

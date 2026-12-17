@@ -3,19 +3,31 @@
 // (Ollama, LM Studio, OpenAI…) through its /chat/completions endpoint.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { ASK_SYSTEM, type AskTurn } from "@appreader/core";
+import { ASK_SYSTEM, type AskSource, type AskTurn, WEB_SYSTEM, webSource } from "@appreader/core";
 import { type AiSettings, DEFAULT_BASE_URL } from "./settings";
 
 export interface StreamHandlers {
   onText: (delta: string) => void;
   signal: AbortSignal;
+  /** Search internet: Claude may search the web; cited pages are numbered from `firstNumber`. */
+  web?: {
+    firstNumber: number;
+    onSource: (source: AskSource) => void;
+    onSearching: (query: string) => void;
+  };
 }
+
+/** Web search tool, at most this many searches per question (each is billed). */
+const WEB_SEARCHES = 5;
+/** A long web search can pause the turn; resume it at most this many times. */
+const MAX_RESUMES = 3;
 
 export class AskError extends Error {}
 
 /** Sends the conversation (the last user turn holds the sources) and streams the answer. */
 export async function streamAnswer(settings: AiSettings, turns: AskTurn[], h: StreamHandlers): Promise<void> {
   if (settings.provider === "anthropic") return streamClaude(settings, turns, h);
+  if (h.web) throw new AskError("Search internet needs Claude. Choose Claude (Anthropic API key) in AI settings.");
   return streamOpenAI(settings, turns, h);
 }
 
@@ -28,28 +40,69 @@ async function streamClaude(settings: AiSettings, turns: AskTurn[], h: StreamHan
     dangerouslyAllowBrowser: true,
   });
   const messages: Anthropic.Beta.BetaMessageParam[] = turns.map((t) => ({ role: t.role, content: t.text }));
+  // Web pages cited so far, by address, with their number in the answer.
+  const pages = new Map<string, number>();
+  let next = h.web?.firstNumber ?? 1;
   try {
-    const stream = client.beta.messages.stream(
-      {
-        model: settings.model,
-        max_tokens: 16000,
-        system: ASK_SYSTEM,
-        // Chat: answers should come quickly.
-        output_config: { effort: "low" },
-        // If Claude declines (a safety classifier false positive), let the API
-        // retry on a fallback model instead of stopping.
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        messages,
-      },
-      { signal: h.signal },
-    );
-    for await (const event of stream) {
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta") h.onText(event.delta.text);
+    for (let resume = 0; ; resume++) {
+      const stream = client.beta.messages.stream(
+        {
+          model: settings.model,
+          max_tokens: 16000,
+          system: h.web ? WEB_SYSTEM : ASK_SYSTEM,
+          // Chat: answers should come quickly.
+          output_config: { effort: "low" },
+          // If Claude declines (a safety classifier false positive), let the API
+          // retry on a fallback model instead of stopping.
+          betas: ["server-side-fallback-2026-07-01"],
+          fallbacks: "default",
+          ...(h.web ? { tools: [{ type: "web_search_20260318" as const, name: "web_search" as const, max_uses: WEB_SEARCHES }] } : {}),
+          messages,
+        },
+        { signal: h.signal },
+      );
+      // Citations arrive while a text block streams; their numbers go after it.
+      let cited: number[] = [];
+      for await (const event of stream) {
+        if (event.type === "content_block_start") {
+          cited = [];
+          const block = event.content_block;
+          if (block.type === "server_tool_use" && block.name === "web_search") h.web?.onSearching("");
+        } else if (event.type === "content_block_delta") {
+          if (event.delta.type === "text_delta") h.onText(event.delta.text);
+          else if (event.delta.type === "citations_delta" && h.web) {
+            const c = event.delta.citation;
+            if (c.type !== "web_search_result_location") continue;
+            let n = pages.get(c.url);
+            if (n === undefined) {
+              n = next++;
+              pages.set(c.url, n);
+              h.web.onSource(webSource(n, { url: c.url, title: c.title, citedText: c.cited_text }));
+            }
+            if (!cited.includes(n)) cited.push(n);
+          }
+        } else if (event.type === "content_block_stop" && cited.length) {
+          h.onText(cited.map((n) => ` [${n}]`).join(""));
+          cited = [];
+        }
+      }
+      const final = await stream.finalMessage();
+      if (final.stop_reason === "pause_turn" && resume < MAX_RESUMES) {
+        // A long search paused the turn: send it back unchanged and the server carries on.
+        messages.push({ role: "assistant", content: final.content });
+        continue;
+      }
+      if (final.stop_reason === "refusal") throw new AskError("The model declined to answer this question.");
+      if (final.stop_reason === "max_tokens") h.onText("\n\n[The answer was cut off.]");
+      if (final.stop_reason === "pause_turn") h.onText("\n\n[The web search took too long and was stopped.]");
+      for (const block of final.content) {
+        if (block.type === "web_search_tool_result" && !Array.isArray(block.content)) {
+          const code = block.content.error_code;
+          if (pages.size === 0) h.onText(`\n\n[Web search failed: ${code === "max_uses_exceeded" ? "too many searches" : code.replace(/_/g, " ")}.]`);
+        }
+      }
+      return;
     }
-    const final = await stream.finalMessage();
-    if (final.stop_reason === "refusal") throw new AskError("The model declined to answer this question.");
-    if (final.stop_reason === "max_tokens") h.onText("\n\n[The answer was cut off.]");
   } catch (e) {
     if (e instanceof AskError || h.signal.aborted) throw e;
     if (e instanceof Anthropic.AuthenticationError) throw new AskError("Anthropic rejected the API key. Check it in AI settings.");

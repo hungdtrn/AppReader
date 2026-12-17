@@ -33,7 +33,7 @@ const vaultFile = async (dir, name) => {
     try {
       return await readVaultFile(dir, name);
     } catch (e) {
-      if (i >= 10 || !/NotFoundError/.test(String(e))) throw e;
+      if (i >= 10 || !/NotFoundError|NotReadableError/.test(String(e))) throw e;
       await new Promise((r) => setTimeout(r, 100));
     }
   }
@@ -807,6 +807,79 @@ describe("web app", { timeout: 180000 }, () => {
     assert.equal(req.body.model, "llama3.1");
     assert.equal(req.body.messages[0].role, "system");
     assert.match(await page.locator(".exchange .ask-a").first().textContent(), /^You asked: What is a territory\?/);
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*401/.test(p));
+    assert.equal(unexpected.length, 0, unexpected.join("\n"));
+    await page.keyboard.press("Control+Backslash");
+    await backToLibrary();
+  });
+
+  // ── Search internet ───────────────────────────────────────────────────
+
+  step("W35 Search internet answers in the conversation, citing web pages after the book's passages", async () => {
+    await openBook("Maps and Territories");
+    await page.keyboard.press("Control+k");
+    await aiSettings({ provider: "anthropic", key: "test-key" });
+    await page.getByRole("button", { name: "New conversation" }).click().catch(() => {});
+    await box().fill("How do maps compare to real land");
+    await page.getByRole("button", { name: "Search internet" }).click();
+    await page.locator(".ask-searching").waitFor({ timeout: 5000 });
+    await waitAnswered(1);
+    const req = lastRequest();
+    assert.deepEqual(req.body.tools, [{ type: "web_search_20260318", name: "web_search", max_uses: 5 }]);
+    assert.match(JSON.stringify(req.body.system), /search the web/);
+    const local = [...lastUserText().matchAll(/<source n="(\d+)"/g)].length;
+    const x = page.locator(".exchange").last();
+    assert.equal(await x.locator(".ask-web-tag").textContent(), "Web");
+    const answer = await x.locator(".ask-a").textContent();
+    assert.doesNotMatch(answer, /\[\d+\]/, "every number became a citation button");
+    assert.equal(await page.locator(".ask-searching").count(), 0);
+    const labels = await x.locator(".cite").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
+    // Book citation [1], then the two pages, numbered after the book's sources; the second page is cited twice.
+    assert.deepEqual(labels, ["Source 1", `Source ${local + 1}`, `Source ${local + 2}`, `Source ${local + 2}`]);
+    await x.getByRole("button", { name: `Source ${local + 1}` }).click();
+    const preview = page.locator(".cite-preview");
+    assert.equal(await preview.locator(".kind").textContent(), "Web");
+    assert.match(await preview.locator(".result-title").textContent(), /^Why every map is a model · maps\.example\.org$/);
+    assert.equal(await preview.locator(".cite-text").textContent(), "A map leaves out most of the land it shows.");
+    assert.equal(await preview.locator(".cite-url").textContent(), "https://maps.example.org/models");
+    assert.equal(await preview.getByRole("button", { name: "Go there" }).count(), 0, "web pages don't open a browser");
+    await preview.getByRole("button", { name: "Close" }).click();
+  });
+
+  step("W36 Save to note keeps web citations as Markdown links", async () => {
+    const x = page.locator(".exchange").last();
+    await x.getByRole("button", { name: "Save to note" }).click();
+    await x.locator(".ask-saved").waitFor();
+    const note = await vaultFile("books", "maps-book.md");
+    const discussion = note.split("\n## Discussion\n\n")[1] ?? "";
+    assert.match(discussion, /- \*\*me\*\* \(\d{4}-\d\d-\d\d\): How do maps compare to real land\n- \*\*ai\*\* \(\d{4}-\d\d-\d\d\): You asked:/);
+    assert.match(discussion, /most of the land \[Why every map is a model\]\(https:\/\/maps\.example\.org\/models\) \[Scale and detail\]\(https:\/\/atlas\.example\.com\/scale\)\. Smaller scales leave out more \[Scale and detail\]\(https:\/\/atlas\.example\.com\/scale\)\./);
+  });
+
+  step("W37 a long web search that pauses is resumed, and the answer completes", async () => {
+    const before = ai.requests.length;
+    await box().fill("PAUSE maps and land");
+    await page.getByRole("button", { name: "Search internet" }).click();
+    await waitAnswered(2);
+    assert.equal(ai.requests.length, before + 2, "paused once, then resumed");
+    const resumed = ai.requests.at(-1).body.messages.at(-1);
+    assert.equal(resumed.role, "assistant");
+    assert.equal(resumed.content[0].type, "server_tool_use");
+    assert.match(await page.locator(".exchange").last().locator(".ask-a").textContent(), /Smaller scales leave out more \d+\./);
+  });
+
+  step("W38 web search errors are explained, and Search internet needs Claude", async () => {
+    await box().fill("WEB ERROR maps");
+    await page.getByRole("button", { name: "Search internet" }).click();
+    await waitAnswered(3);
+    assert.match(await page.locator(".exchange").last().locator(".ask-a").textContent(), /\[Web search failed: unavailable\.\]/);
+    await aiSettings({ provider: "openai", key: "", url: `${ai.url}/v1`, model: "llama3.1" });
+    const before = ai.requests.length;
+    await box().fill("Anything on the web");
+    await page.getByRole("button", { name: "Search internet" }).click();
+    await waitAnswered(4);
+    assert.match(await page.locator(".exchange").last().locator(".ask-error").textContent(), /Search internet needs Claude/);
+    assert.equal(ai.requests.length, before, "nothing sent");
     const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*401/.test(p));
     assert.equal(unexpected.length, 0, unexpected.join("\n"));
     await page.keyboard.press("Control+Backslash");

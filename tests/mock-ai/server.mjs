@@ -6,6 +6,11 @@
 // Answers are predictable: they cite the first two sources the app sent.
 // A question containing "PLEASE REFUSE" gets a refusal, and the API key
 // "bad-key" gets a 401.
+//
+// With the web search tool in the request (Search internet), the answer
+// searches, then cites two made-up pages. "PAUSE" in the question pauses the
+// turn after the search starts (stop_reason "pause_turn"), as long searches
+// do; "WEB ERROR" makes the search fail.
 
 import { createServer } from "node:http";
 
@@ -41,23 +46,54 @@ export async function startMockAI(port = 0) {
           return;
         }
         const refuse = question.includes("PLEASE REFUSE");
+        const web = (json.tools ?? []).some((t) => t.name === "web_search");
+        const resumed = json.messages?.at(-1)?.role === "assistant";
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
         const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
         send("message_start", {
           message: { id: "msg_mock", type: "message", role: "assistant", model: json.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 } },
         });
-        send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-        const words = refuse ? [] : answer.split(/(?<= )/);
+        // Each block: what content_block_start carries, then its deltas.
+        const blocks = [];
+        const textBlock = (t, citations = []) => ({
+          start: { type: "text", text: "" },
+          deltas: [...t.split(/(?<= )/).map((w) => ({ type: "text_delta", text: w })), ...citations.map((citation) => ({ type: "citations_delta", citation }))],
+        });
+        const pages = [
+          { url: "https://maps.example.org/models", title: "Why every map is a model", cited_text: "A map leaves out most of the land it shows.", encrypted_index: "x1" },
+          { url: "https://atlas.example.com/scale", title: "Scale and detail", cited_text: "The smaller the scale, the more is left out.", encrypted_index: "x2" },
+        ];
+        let stop = refuse ? "refusal" : "end_turn";
+        if (web && !resumed) blocks.push({ start: { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} }, deltas: [{ type: "input_json_delta", partial_json: JSON.stringify({ query: question }) }] });
+        if (web && question.includes("PAUSE") && !resumed) stop = "pause_turn";
+        else if (web && question.includes("WEB ERROR")) {
+          blocks.push({ start: { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: { type: "web_search_tool_result_error", error_code: "unavailable" } }, deltas: [] });
+          blocks.push(textBlock("I couldn't search the web just now."));
+        } else if (web) {
+          blocks.push({
+            start: { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: pages.map((p) => ({ type: "web_search_result", url: p.url, title: p.title, encrypted_content: "e", page_age: null })) },
+            deltas: [],
+          });
+          blocks.push(textBlock(`You asked: ${question}. Your book says maps leave things out ${cites[0] ?? ""}.`.replace(/ \./g, ".")));
+          blocks.push(textBlock(" On the web, a map leaves out most of the land.", [{ type: "web_search_result_location", ...pages[0] }, { type: "web_search_result_location", ...pages[1] }]));
+          blocks.push(textBlock(" Smaller scales leave out more.", [{ type: "web_search_result_location", ...pages[1] }]));
+        } else if (!refuse) blocks.push(textBlock(answer));
+        else blocks.push(textBlock(""));
+        const events = [];
+        blocks.forEach((b, index) => {
+          events.push(["content_block_start", { index, content_block: b.start }]);
+          for (const delta of b.deltas) events.push(["content_block_delta", { index, delta }]);
+          events.push(["content_block_stop", { index }]);
+        });
+        events.push(["message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: events.length } }]);
+        events.push(["message_stop", {}]);
         let i = 0;
         const tick = setInterval(() => {
-          if (i < words.length) {
-            send("content_block_delta", { index: 0, delta: { type: "text_delta", text: words[i++] } });
+          if (i < events.length) {
+            send(...events[i++]);
             return;
           }
           clearInterval(tick);
-          send("content_block_stop", { index: 0 });
-          send("message_delta", { delta: { stop_reason: refuse ? "refusal" : "end_turn", stop_sequence: null }, usage: { output_tokens: words.length } });
-          send("message_stop", {});
           res.end();
         }, 15);
         return;

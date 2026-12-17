@@ -119,7 +119,7 @@ export function chunkBody(c: { title: string; section?: string; text: string }):
   return t;
 }
 
-export const KIND_LABEL = { book: "Book", highlight: "Highlight", note: "Note" } as const;
+export const KIND_LABEL = { book: "Book", highlight: "Highlight", note: "Note", web: "Web" } as const;
 
 export const CompanionPanel = forwardRef<CompanionHandle, Props>(function CompanionPanel({ service, documentId, onOpen, onClose, related, saveTarget, onSaveDiscussion }, ref) {
   const input = useRef<HTMLInputElement>(null);
@@ -153,7 +153,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
   const [about, setAbout] = useState<string | null>(null);
   const [settings, setSettings] = useState<AiSettings | null>(loadAiSettings);
   const [showSettings, setShowSettings] = useState(false);
-  const pendingQuestion = useRef<string | null>(null);
+  const pendingQuestion = useRef<{ q: string; web: boolean } | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -191,11 +191,11 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
   }, [query, run, status.chunks, status.embedded > 0]);
 
   const ask = useCallback(
-    async (question: string, ai: AiSettings | null = settings) => {
+    async (question: string, ai: AiSettings | null = settings, web = false) => {
       const q = question.trim();
       if (!q) return;
       if (!isConfigured(ai)) {
-        pendingQuestion.current = q;
+        pendingQuestion.current = { q, web };
         setShowSettings(true);
         return;
       }
@@ -209,7 +209,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
       const update = (patch: Partial<Exchange> | ((x: Exchange) => Partial<Exchange>)) =>
         setExchanges((prev) => prev.map((x) => (x.id === id ? { ...x, ...(typeof patch === "function" ? patch(x) : patch) } : x)));
       const history = exchanges.filter((x) => x.state === "done");
-      setExchanges((prev) => [...prev, { id, question: q, about: passage, answer: "", sources: [], state: "thinking" }]);
+      setExchanges((prev) => [...prev, { id, question: q, about: passage, answer: "", sources: [], state: "thinking", web }]);
       try {
         const hits = await service.indexer.search([passage, q].filter(Boolean).join("\n"), {
           limit: 12,
@@ -224,12 +224,19 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
         turns.push({ role: "user", text: buildAskMessage(q, sources, passage) });
         await streamAnswer(ai, turns, {
           signal: controller.signal,
-          onText: (d) => update((x) => ({ answer: x.answer + d, state: "streaming" })),
+          onText: (d) => update((x) => ({ answer: x.answer + d, state: "streaming", searching: false })),
+          web: web
+            ? {
+                firstNumber: sources.length + 1,
+                onSource: (s) => update((x) => ({ sources: [...x.sources, s] })),
+                onSearching: () => update({ searching: true }),
+              }
+            : undefined,
         });
-        update({ state: "done" });
+        update({ state: "done", searching: false });
       } catch (e) {
-        if (controller.signal.aborted) update((x) => ({ state: x.answer ? "done" : "error", error: "Stopped." }));
-        else update({ state: "error", error: e instanceof AskError ? e.message : `Something went wrong: ${e instanceof Error ? e.message : e}` });
+        if (controller.signal.aborted) update((x) => ({ state: x.answer ? "done" : "error", error: "Stopped.", searching: false }));
+        else update({ searching: false, state: "error", error: e instanceof AskError ? e.message : `Something went wrong: ${e instanceof Error ? e.message : e}` });
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -301,6 +308,15 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
         <button type="button" className="ask-button" disabled={!query.trim()} onClick={() => void ask(query.replace(/^[?/]/, ""))} title="Ask the learning buddy (Enter on a question)">
           Ask
         </button>
+        <button
+          type="button"
+          className="ask-button web-button"
+          disabled={!query.trim()}
+          onClick={() => void ask(query.replace(/^[?/]/, ""), settings, true)}
+          title="Ask with a web search; the answer cites the pages it used (needs Claude)"
+        >
+          Search internet
+        </button>
       </form>
       {showSettings && (
         <AiSettingsForm
@@ -313,9 +329,9 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
             saveAiSettings(next);
             setSettings(next);
             setShowSettings(false);
-            const q = pendingQuestion.current;
+            const pending = pendingQuestion.current;
             pendingQuestion.current = null;
-            if (q && isConfigured(next)) void ask(q, next);
+            if (pending && isConfigured(next)) void ask(pending.q, next, pending.web);
           }}
         />
       )}

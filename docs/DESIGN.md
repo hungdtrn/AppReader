@@ -176,6 +176,7 @@ One side panel, toggled with `⌘\`. It has **no tabs**, because switching tabs 
 - The last 6 questions and answers go along, so follow-ups work. "New conversation" clears it. Each book keeps its own conversation while the app is open.
 - **Save to note** appends `- **me** (date): …` and `- **ai** (date): …` under `## Discussion` in the focused highlight's note, or the book note. Citations become `[[note]]` links or "(Book, Chapter)".
 - **AI settings:** Claude with your own Anthropic API key (default), or any OpenAI-compatible server such as Ollama or LM Studio. The key is stored on this device only (app storage, never in the vault), and requests go straight from the app to the service.
+- **Search internet** (button beside Ask): the same request plus Claude's web search tool (`web_search_20260318`, at most 5 searches). The book's passages are still sent; cited web pages are numbered after them and previewed in the panel (quote and address, never a browser). Saved notes link them as `[Title](url)`. A paused long search (`pause_turn`) is resumed up to 3 times. Needs the Claude provider.
 - Not yet: chapter scope, `@all`/`@notes`, `/notes`, and quick prompts (Explain, Summarise, Translate).
 
 **Rules for not interrupting:**

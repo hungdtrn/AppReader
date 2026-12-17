@@ -28,6 +28,29 @@ Each question comes with numbered sources: passages from their books, their high
 
 Answer in the language of the question. Be concise: a few short paragraphs at most, plain text, no headings.`;
 
+/** Added when the reader presses Search internet. */
+export const WEB_SYSTEM = `${ASK_SYSTEM}
+
+This time you can also search the web. Search when the numbered sources don't fully answer the question, or the question is about the world beyond the book. Web pages are cited automatically from your search results: don't write numbers for them.`;
+
+/** A page Search internet cited, as a source the answer can number and the note can link. */
+export function webSource(n: number, page: { url: string; title: string | null; citedText: string }): AskSource {
+  let host = page.url;
+  try {
+    host = new URL(page.url).hostname.replace(/^www\./, "");
+  } catch {
+    // keep the raw URL
+  }
+  return {
+    n,
+    hit: {
+      score: 0,
+      matchedBy: [],
+      chunk: { id: page.url, sourceId: page.url, kind: "web", title: page.title || host, section: host, text: page.citedText, location: page.url },
+    },
+  };
+}
+
 function describe(hit: SearchHit): string {
   const c = hit.chunk;
   const kind = c.kind === "book" ? "Book passage" : c.kind === "highlight" ? "Their highlight" : "Their note";
@@ -70,6 +93,8 @@ export type AnswerPart = { type: "text"; text: string } | { type: "cite"; n: num
 
 /** Splits an answer into text and citations, keeping only citations of known sources. */
 export function splitCitations(text: string, known: (n: number) => boolean = () => true): AnswerPart[] {
+  // Web citations come after the sentence they support ("land. [3]"); put them before its full stop.
+  text = text.replace(/([.!?;:,])((?: ?\[\d{1,2}\])+)(?=\s|$)/g, (_, mark: string, cites: string) => ` ${cites.trim()}${mark}`);
   const parts: AnswerPart[] = [];
   let last = 0;
   for (const m of text.matchAll(/\[(\d{1,2})\]/g)) {
@@ -87,6 +112,7 @@ export function splitCitations(text: string, known: (n: number) => boolean = () 
 /** How a citation is written into a note: a [[link]] to a note or highlight, or the book and chapter. */
 export function citationMarkdown(hit: SearchHit): string {
   const c = hit.chunk;
+  if (c.kind === "web" && c.location) return `[${(c.title || c.location).replace(/[[\]]/g, "")}](${c.location})`;
   if (c.notePath) return `[[${linkName(c.notePath)}]]`;
   return `(${[c.title, c.section].filter(Boolean).join(", ")})`;
 }

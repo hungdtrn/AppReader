@@ -283,7 +283,8 @@ class View {
         })
     }
     render(layout) {
-        if (!layout) return
+        // AppReader patch: a resize can arrive after the section was unloaded.
+        if (!layout || !this.document) return
         this.#column = layout.flow !== 'scrolled'
         this.#layout = layout
         if (this.#column) this.columnize(layout)
