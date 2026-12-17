@@ -216,7 +216,7 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 ## v1 milestones
 
 1. Skeleton: monorepo, desktop shell, opening a vault, library, CI. ✅
-2. Reader: EPUB + PDF via foliate-js, remember your place, selection toolbar.
+2. Reader: EPUB + PDF via foliate-js, remember your place, selection toolbar. ✅
 3. Highlights: highlight → Markdown note, shown again on reopen, found again from the quote.
 4. Index: file watcher, chunking, FTS5 + sqlite-vec, hybrid search.
 5. Related list: shown after each highlight, click to link, Load more, search to link.

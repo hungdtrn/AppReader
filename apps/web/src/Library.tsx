@@ -1,14 +1,16 @@
 import { DOCUMENT_FORMATS, type Document, type Vault } from "@appreader/core";
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import { enrichDocument } from "./reader/metadata";
 
 interface Props {
   vault: Vault;
   onSwitchVault: () => void;
+  onOpenDocument: (doc: Document) => void;
 }
 
 const ACCEPT = DOCUMENT_FORMATS.map((f) => `.${f}`).join(",");
 
-export function Library({ vault, onSwitchVault }: Props) {
+export function Library({ vault, onSwitchVault, onOpenDocument }: Props) {
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -16,7 +18,13 @@ export function Library({ vault, onSwitchVault }: Props) {
 
   const refresh = useCallback(async () => {
     try {
-      setDocs(await vault.listDocuments());
+      const { documents, adopted } = await vault.scanLibrary();
+      setDocs(documents);
+      // Books copied into documents/ by hand: read their title, author and cover.
+      if (adopted.length) {
+        for (const doc of adopted) await enrichDocument(vault, doc);
+        setDocs(await vault.listDocuments());
+      }
     } catch (e) {
       setDocs([]);
       setMessage({ kind: "error", text: `Couldn’t read the vault: ${e instanceof Error ? e.message : e}` });
@@ -32,7 +40,8 @@ export function Library({ vault, onSwitchVault }: Props) {
     let added = 0;
     for (const file of files) {
       try {
-        await vault.importDocument(file.name, new Uint8Array(await file.arrayBuffer()));
+        const doc = await vault.importDocument(file.name, new Uint8Array(await file.arrayBuffer()));
+        await enrichDocument(vault, doc);
         added++;
       } catch (e) {
         errors.push(`${file.name}: ${e instanceof Error ? e.message : e}`);
@@ -115,12 +124,9 @@ export function Library({ vault, onSwitchVault }: Props) {
                 <button
                   type="button"
                   className="book"
-                  onClick={() => setMessage({ kind: "info", text: `The reader arrives in the next milestone. “${doc.title}” is ready for it.` })}
+                  onClick={() => onOpenDocument(doc)}
                 >
-                  <div className={`cover ${doc.format}`}>
-                    <span className="cover-title">{doc.title}</span>
-                    <span className="format">{doc.format.toUpperCase()}</span>
-                  </div>
+                  <Cover vault={vault} doc={doc} />
                   <div className="meta">
                     <span className="title">{doc.title}</span>
                     {doc.author && <span className="author">{doc.author}</span>}
@@ -136,6 +142,42 @@ export function Library({ vault, onSwitchVault }: Props) {
       </main>
 
       {dragging && <div className="drop-overlay">Drop books to add them</div>}
+    </div>
+  );
+}
+
+/** The book's own cover image if it has one, otherwise a generated cover. */
+function Cover({ vault, doc }: { vault: Vault; doc: Document }) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let objectUrl: string | null = null;
+    let cancelled = false;
+    vault
+      .readCover(doc)
+      .then((bytes) => {
+        if (!bytes || cancelled) return;
+        objectUrl = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>]));
+        setUrl(objectUrl);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [vault, doc]);
+
+  if (url) {
+    return (
+      <div className="cover image">
+        <img src={url} alt="" />
+      </div>
+    );
+  }
+  return (
+    <div className={`cover ${doc.format}`}>
+      <span className="cover-title">{doc.title}</span>
+      <span className="format">{doc.format.toUpperCase()}</span>
     </div>
   );
 }

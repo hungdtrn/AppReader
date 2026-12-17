@@ -1,4 +1,4 @@
-import { parseMarkdown, stringifyMarkdown } from "./frontmatter";
+import { parseMarkdown, stringifyMarkdown, updateFrontmatter } from "./frontmatter";
 import type { VaultFS } from "./fs";
 import { newId } from "./ids";
 import { extname, joinPath, safeFileName, stripExtension } from "./paths";
@@ -30,6 +30,8 @@ export interface Document {
   source: string;
   /** Reading progress, 0–1. */
   progress: number;
+  /** Where you stopped reading: an EPUB CFI (or the reader's equivalent for other formats). */
+  position?: string;
   /** ISO date the document was added. */
   added: string;
   /** Vault-relative path of the book note. */
@@ -44,8 +46,12 @@ interface BookNoteData {
   author?: unknown;
   source?: unknown;
   progress?: unknown;
+  position?: unknown;
   added?: unknown;
 }
+
+/** Book note fields the app may change. */
+export type DocumentPatch = Partial<Pick<Document, "title" | "author" | "progress" | "position">>;
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -76,7 +82,16 @@ export class Vault {
    * documents/ without a book note (e.g. copied in by hand) get one created.
    */
   async listDocuments(): Promise<Document[]> {
+    return (await this.scanLibrary()).documents;
+  }
+
+  /**
+   * Like listDocuments(), and also says which documents were just adopted
+   * from files found in documents/ (so the app can read their metadata).
+   */
+  async scanLibrary(): Promise<{ documents: Document[]; adopted: Document[] }> {
     const docs: Document[] = [];
+    const adopted: Document[] = [];
     const sources = new Set<string>();
 
     for (const entry of await this.fs.list(VAULT_DIRS.books)) {
@@ -94,10 +109,53 @@ export class Vault {
       const source = joinPath(VAULT_DIRS.documents, entry.name);
       const format = extname(entry.name);
       if (sources.has(source) || !isDocumentFormat(format)) continue;
-      docs.push(await this.createBookNote(source, format, stripExtension(entry.name)));
+      const doc = await this.createBookNote(source, format, stripExtension(entry.name));
+      docs.push(doc);
+      adopted.push(doc);
     }
 
-    return docs.sort((a, b) => a.title.localeCompare(b.title));
+    return { documents: docs.sort((a, b) => a.title.localeCompare(b.title)), adopted };
+  }
+
+  /**
+   * Updates fields in a document's book note, leaving the rest of the note
+   * (your notes, other fields) untouched. Returns the updated document.
+   */
+  async updateDocument(doc: Document, patch: DocumentPatch): Promise<Document> {
+    let text = updateFrontmatter(await this.fs.readText(doc.notePath), patch);
+    // The note's heading was written from the old title: keep it in step,
+    // unless you've changed it yourself.
+    if (patch.title && patch.title !== doc.title) {
+      const { body } = parseMarkdown(text);
+      const heading = `# ${doc.title}`;
+      const first = body.trimStart().split(/\r?\n/, 1)[0];
+      if (first === heading) {
+        const at = text.length - body.length + body.indexOf(heading);
+        text = text.slice(0, at) + `# ${patch.title}` + text.slice(at + heading.length);
+      }
+    }
+    await this.fs.writeText(doc.notePath, text);
+    return { ...doc, ...patch };
+  }
+
+  /** Reads a document's source file. */
+  readDocumentFile(doc: Document): Promise<Uint8Array> {
+    return this.fs.readBinary(doc.source);
+  }
+
+  /** Cover images are cached per device in .appreader/covers/ (they can be re-read from the book). */
+  coverPath(doc: Document): string {
+    return joinPath(VAULT_DIRS.app, "covers", doc.id);
+  }
+
+  async saveCover(doc: Document, image: Uint8Array): Promise<void> {
+    await this.fs.mkdir(joinPath(VAULT_DIRS.app, "covers"));
+    await this.fs.writeBinary(this.coverPath(doc), image);
+  }
+
+  async readCover(doc: Document): Promise<Uint8Array | null> {
+    const path = this.coverPath(doc);
+    return (await this.fs.exists(path)) ? this.fs.readBinary(path) : null;
   }
 
   /** Copies a book file into documents/ and creates its book note. */
@@ -148,7 +206,8 @@ function toDocument(data: BookNoteData, notePath: string): Document | null {
     title: typeof data.title === "string" && data.title ? data.title : stripExtension(notePath.split("/").pop() ?? ""),
     author: typeof data.author === "string" ? data.author : undefined,
     source: data.source,
-    progress: typeof data.progress === "number" ? data.progress : 0,
+    progress: typeof data.progress === "number" ? Math.min(1, Math.max(0, data.progress)) : 0,
+    position: typeof data.position === "string" && data.position ? data.position : undefined,
     added: typeof data.added === "string" ? data.added : String(data.added ?? ""),
     notePath,
   };

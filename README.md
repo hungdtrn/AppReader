@@ -6,13 +6,17 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 
 ## Status
 
-**Milestone 1 (skeleton):** open a vault folder, add EPUB/PDF books, and see your library. The reader comes in milestone 2.
+- **Milestone 1 (skeleton):** open a vault folder, add books, see your library. ✅
+- **Milestone 2 (reader):** read EPUB, PDF, MOBI/AZW3, FB2 and CBZ; title, author and cover read from the book; contents, text size, PDF fit; your place is saved in the book note; selection toolbar (Copy works; Highlight, Ask and Search arrive in milestones 3–6). ✅
+
+Reader keys: ← → turn pages, Space/Page Down next, Page Up previous. With text selected: H highlight, 1–4 colour, A ask, S search, Esc cancel.
 
 ## Project layout
 
 ```
 packages/core/   platform-independent logic: vault, Markdown + frontmatter, paths
 apps/web/        the UI (React + Vite); runs in the browser and inside the desktop app
+apps/web/public/foliate-js/   vendored e-book renderer (MIT), see VENDORED.md
 apps/desktop/    Tauri desktop shell (Windows, macOS, Linux)
 docs/            design notes
 ```
@@ -23,9 +27,9 @@ A vault is a normal folder:
 
 ```
 documents/     your book files (epub, pdf, …)
-books/         one Markdown note per book (metadata in frontmatter)
+books/         one Markdown note per book (metadata and reading position in frontmatter)
 notes/         highlight notes and standalone notes (milestone 3)
-.appreader/    app data for this vault
+.appreader/    app data for this vault (e.g. cached covers)
 ```
 
 ## Development

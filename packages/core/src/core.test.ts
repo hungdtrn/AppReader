@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseMarkdown, stringifyMarkdown } from "./frontmatter";
+import { parseMarkdown, stringifyMarkdown, updateFrontmatter } from "./frontmatter";
 import { MemoryFS } from "./memory-fs";
 import { extname, joinPath, normalizePath, safeFileName } from "./paths";
 import { Vault } from "./vault";
@@ -36,6 +36,32 @@ describe("frontmatter", () => {
     expect(parseMarkdown("just text")).toEqual({ data: {}, body: "just text" });
     const broken = "---\n: : [\n---\nbody";
     expect(parseMarkdown(broken).body).toBe(broken);
+  });
+});
+
+describe("updateFrontmatter", () => {
+  it("changes only the given fields and keeps comments, order and body", () => {
+    const text = "---\n# my comment\ntitle: Old\ntags: [a, b]\nprogress: 0\n---\n\n# Body\n\nmy notes\n";
+    const out = updateFrontmatter(text, { progress: 0.5, position: "epubcfi(/6/4!/4/2)" });
+    expect(out).toBe(
+      "---\n# my comment\ntitle: Old\ntags: [ a, b ]\nprogress: 0.5\nposition: epubcfi(/6/4!/4/2)\n---\n\n# Body\n\nmy notes\n",
+    );
+  });
+
+  it("removes fields set to undefined", () => {
+    expect(updateFrontmatter("---\na: 1\nb: 2\n---\nx", { a: undefined })).toBe("---\nb: 2\n---\nx");
+  });
+
+  it("adds frontmatter to files without it, and fills empty frontmatter", () => {
+    expect(updateFrontmatter("hello\n", { a: 1 })).toBe("---\na: 1\n---\n\nhello\n");
+    expect(updateFrontmatter("---\n---\nhello", { a: 1 })).toBe("---\na: 1\n---\nhello");
+  });
+
+  it("leaves files with broken or non-mapping frontmatter unchanged", () => {
+    const broken = "---\n: : [\n---\nbody";
+    expect(updateFrontmatter(broken, { a: 1 })).toBe(broken);
+    const list = "---\n- a\n- b\n---\nbody";
+    expect(updateFrontmatter(list, { a: 1 })).toBe(list);
   });
 });
 
@@ -100,5 +126,41 @@ describe("Vault", () => {
     const docs = await vault.listDocuments();
     expect(docs).toHaveLength(1);
     expect(docs[0]).toMatchObject({ id: "d_abc", format: "epub", title: "Science and Sanity", author: "Korzybski", progress: 0.4, added: "2026-12-01" });
+  });
+
+  it("updates a book note without touching your notes in it", async () => {
+    const vault = await Vault.open(new MemoryFS());
+    const doc = await vault.importDocument("book.epub", new Uint8Array([1]));
+    const notePath = doc.notePath;
+    await vault.fs.writeText(notePath, `${await vault.fs.readText(notePath)}\nMy thoughts on this book.\n`);
+
+    const updated = await vault.updateDocument(doc, { title: "Real Title", author: "Someone", progress: 0.25, position: "epubcfi(/6/2)" });
+    expect(updated).toMatchObject({ title: "Real Title", author: "Someone", progress: 0.25, position: "epubcfi(/6/2)" });
+
+    const [listed] = await vault.listDocuments();
+    expect(listed).toEqual(updated);
+    const text = await vault.fs.readText(notePath);
+    expect(text).toContain("My thoughts on this book.");
+    expect(text).toContain("\n# Real Title\n");
+    expect(text).not.toContain("# book\n");
+
+    // A heading you changed yourself is left alone.
+    await vault.fs.writeText(notePath, text.replace("# Real Title", "# My own heading"));
+    await vault.updateDocument(updated, { title: "Another Title" });
+    expect(await vault.fs.readText(notePath)).toContain("# My own heading");
+  });
+
+  it("reports adopted files once and stores covers", async () => {
+    const fs = new MemoryFS();
+    const vault = await Vault.open(fs);
+    await fs.writeBinary("documents/a.epub", new Uint8Array());
+    const first = await vault.scanLibrary();
+    expect(first.adopted.map((d) => d.title)).toEqual(["a"]);
+    expect((await vault.scanLibrary()).adopted).toEqual([]);
+
+    const doc = first.documents[0]!;
+    expect(await vault.readCover(doc)).toBeNull();
+    await vault.saveCover(doc, new Uint8Array([7, 8]));
+    expect(await vault.readCover(doc)).toEqual(new Uint8Array([7, 8]));
   });
 });
