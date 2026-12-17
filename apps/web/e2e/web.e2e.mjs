@@ -144,7 +144,7 @@ before(async () => {
   });
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: URL.slice(0, -1) });
   page = await ctx.newPage();
-  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}\n${e.stack ?? ""}`));
   page.on("console", (m) => {
     if (m.type() === "error" || /Content Security Policy|Refused/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`);
   });
