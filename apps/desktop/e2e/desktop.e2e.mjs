@@ -397,7 +397,11 @@ describe("desktop app", { timeout: 300000 }, () => {
 
   step("D18 a result from another book opens that book", async () => {
     const titles = await search("feedback loops");
-    assert.ok(titles.some((t) => t.startsWith("Thinking Test PDF")), `titles: ${titles}`);
+    const index = await b.execute(() => {
+      const ix = window.__appreaderSearch?.indexer;
+      return JSON.stringify({ status: ix?.status, sources: ix?.index.sourceIds() });
+    });
+    assert.ok(titles.some((t) => t.startsWith("Thinking Test PDF")), `titles: ${titles}; index: ${index}`);
     await (await b.$$('//button[contains(@class,"result")][.//span[starts-with(text(),"Thinking Test PDF")]]'))[0].click();
     await waitFor(async () => (await text(".reader-title"))?.includes("Thinking Test PDF"), { message: "PDF opened", timeout: 20000 });
     await b.keys(["Control", "\\"]);

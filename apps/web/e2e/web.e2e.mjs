@@ -24,8 +24,18 @@ let browser;
 let page;
 const problems = []; // page errors and CSP violations
 
-/** A file in the browser-storage vault. */
-const vaultFile = (dir, name) =>
+/** A file in the browser-storage vault (retried: the app may be replacing it). */
+const vaultFile = async (dir, name) => {
+  for (let i = 0; ; i++) {
+    try {
+      return await readVaultFile(dir, name);
+    } catch (e) {
+      if (i >= 10 || !/NotFoundError/.test(String(e))) throw e;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+};
+const readVaultFile = (dir, name) =>
   page.evaluate(
     async ([d, n]) => {
       const root = await navigator.storage.getDirectory();
