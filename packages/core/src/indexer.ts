@@ -113,10 +113,16 @@ export class Indexer {
   /** Re-indexes one note right away (after the app wrote it). */
   async noteChanged(path: string): Promise<void> {
     const fs = this.vault.fs;
-    if (!(await fs.exists(path))) this.index.removeSource(path);
-    else {
-      const st = await fs.stat(path);
-      this.index.setSource(path, `${st.size}:${st.mtime}`, chunkNote(path, await fs.readText(path)));
+    try {
+      if (!(await fs.exists(path))) this.index.removeSource(path);
+      else {
+        const st = await fs.stat(path);
+        this.index.setSource(path, `${st.size}:${st.mtime}`, chunkNote(path, await fs.readText(path)));
+      }
+    } catch (e) {
+      // Deleted while we were reading it (e.g. a highlight undone at once).
+      if (await fs.exists(path).catch(() => false)) throw e;
+      this.index.removeSource(path);
     }
     this.markDirty();
     this.emit({});
@@ -160,7 +166,9 @@ export class Indexer {
           this.markDirty();
         }
       } catch (e) {
-        this.emit({ error: `${path}: ${e instanceof Error ? e.message : e}` });
+        // A note deleted while we were reading it is simply gone, not an error.
+        if (await fs.exists(path).catch(() => true)) this.emit({ error: `${path}: ${e instanceof Error ? e.message : e}` });
+        else seen.delete(path);
       }
       this.emit({ done: ++done });
     }

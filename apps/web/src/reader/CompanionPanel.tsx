@@ -1,4 +1,8 @@
-import { foldTerm, type Highlight, type IndexStatus, type SearchHit } from "@appreader/core";
+import { answerForNote, type AskTurn, buildAskMessage, foldTerm, type Highlight, type IndexStatus, numberSources, type SearchHit } from "@appreader/core";
+import { AskError, streamAnswer } from "../ai/client";
+import { type AiSettings, isConfigured, loadAiSettings, saveAiSettings } from "../ai/settings";
+import { AiSettingsForm } from "./AiSettingsForm";
+import { AskThread, type Exchange } from "./AskThread";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { ModelProgress, SearchService } from "../search/search-service";
 import { RelatedList } from "./RelatedList";
@@ -10,7 +14,22 @@ const PAGE = 10;
 export interface CompanionHandle {
   /** Runs a search (e.g. for selected text) and focuses the box. */
   search(query: string): void;
+  /** Focuses the box to ask about a passage (e.g. selected text). */
+  askAbout(text: string): void;
   focus(): void;
+}
+
+/** Conversations per book, kept while the app is open. */
+const threads = new Map<string, Exchange[]>();
+let nextExchange = 1;
+
+const QUESTION_START =
+  /^(what|why|how|who|when|where|which|whose|is|are|was|were|do|does|did|can|could|should|would|will|explain|summari[sz]e|compare|tell me|give me|tại sao|vì sao|làm sao|thế nào|như thế nào|có phải|hãy|giải thích|tóm tắt)\b/i;
+
+/** Enter asks the AI for questions, and only searches for short keywords. */
+export function looksLikeQuestion(text: string): boolean {
+  const t = text.trim();
+  return t.endsWith("?") || QUESTION_START.test(t) || /\b(là gì|gì|không)\s*\??$/i.test(t);
 }
 
 interface Props {
@@ -19,6 +38,9 @@ interface Props {
   documentId: string;
   onOpen: (hit: SearchHit) => void;
   onClose: () => void;
+  /** Where "Save to note" writes: the focused highlight's note, or the book note. */
+  saveTarget: { notePath: string; label: string };
+  onSaveDiscussion: (notePath: string, question: string, answer: string) => Promise<void>;
   /** The highlight you're on, for the Related list. */
   related?: { highlight: Highlight; onLink: (target: string, present: boolean) => Promise<void> } | null;
 }
@@ -99,7 +121,7 @@ export function chunkBody(c: { title: string; section?: string; text: string }):
 
 export const KIND_LABEL = { book: "Book", highlight: "Highlight", note: "Note" } as const;
 
-export const CompanionPanel = forwardRef<CompanionHandle, Props>(function CompanionPanel({ service, documentId, onOpen, onClose, related }, ref) {
+export const CompanionPanel = forwardRef<CompanionHandle, Props>(function CompanionPanel({ service, documentId, onOpen, onClose, related, saveTarget, onSaveDiscussion }, ref) {
   const input = useRef<HTMLInputElement>(null);
   // The last search carries over when a result opens another book.
   const [query, setQueryState] = useState(lastSearch.query);
@@ -119,6 +141,21 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
   const [status, setStatus] = useState<IndexStatus>(service.indexer.status);
   const [model, setModel] = useState<ModelProgress | null>(service.model?.progress ?? null);
   const seq = useRef(0);
+
+  // Asking.
+  const [exchanges, setExchangesState] = useState<Exchange[]>(() => threads.get(documentId) ?? []);
+  const setExchanges = (fn: (prev: Exchange[]) => Exchange[]) =>
+    setExchangesState((prev) => {
+      const next = fn(prev);
+      threads.set(documentId, next);
+      return next;
+    });
+  const [about, setAbout] = useState<string | null>(null);
+  const [settings, setSettings] = useState<AiSettings | null>(loadAiSettings);
+  const [showSettings, setShowSettings] = useState(false);
+  const pendingQuestion = useRef<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
 
   useEffect(() => service.indexer.onStatus(setStatus), [service]);
   useEffect(() => {
@@ -153,7 +190,57 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
     return () => clearTimeout(t);
   }, [query, run, status.chunks, status.embedded > 0]);
 
+  const ask = useCallback(
+    async (question: string, ai: AiSettings | null = settings) => {
+      const q = question.trim();
+      if (!q) return;
+      if (!isConfigured(ai)) {
+        pendingQuestion.current = q;
+        setShowSettings(true);
+        return;
+      }
+      abort.current?.abort();
+      const controller = new AbortController();
+      abort.current = controller;
+      const passage = about ?? undefined;
+      setAbout(null);
+      setQuery("");
+      const id = nextExchange++;
+      const update = (patch: Partial<Exchange> | ((x: Exchange) => Partial<Exchange>)) =>
+        setExchanges((prev) => prev.map((x) => (x.id === id ? { ...x, ...(typeof patch === "function" ? patch(x) : patch) } : x)));
+      const history = exchanges.filter((x) => x.state === "done");
+      setExchanges((prev) => [...prev, { id, question: q, about: passage, answer: "", sources: [], state: "thinking" }]);
+      try {
+        const hits = await service.indexer.search([passage, q].filter(Boolean).join("\n"), {
+          limit: 12,
+          documentId: scope === "book" ? documentId : undefined,
+        });
+        const sources = numberSources(hits);
+        update({ sources });
+        const turns: AskTurn[] = [];
+        for (const x of history.slice(-6)) {
+          turns.push({ role: "user", text: x.about ? `About “${x.about}”: ${x.question}` : x.question }, { role: "assistant", text: x.answer });
+        }
+        turns.push({ role: "user", text: buildAskMessage(q, sources, passage) });
+        await streamAnswer(ai, turns, {
+          signal: controller.signal,
+          onText: (d) => update((x) => ({ answer: x.answer + d, state: "streaming" })),
+        });
+        update({ state: "done" });
+      } catch (e) {
+        if (controller.signal.aborted) update((x) => ({ state: x.answer ? "done" : "error", error: "Stopped." }));
+        else update({ state: "error", error: e instanceof AskError ? e.message : `Something went wrong: ${e instanceof Error ? e.message : e}` });
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings, about, exchanges, scope, documentId, service],
+  );
+
   useImperativeHandle(ref, () => ({
+    askAbout(text: string) {
+      setAbout(text);
+      input.current?.focus();
+    },
     search(q: string) {
       setQuery(q);
       input.current?.focus();
@@ -167,7 +254,10 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
   return (
     <aside className="companion" aria-label="Search and ask">
       <div className="companion-head">
-        <strong>{related ? "Related & search" : "Search"}</strong>
+        <strong>{related ? "Related, search & ask" : "Search & ask"}</strong>
+        <button type="button" className="link ai-settings-button" onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings}>
+          AI settings
+        </button>
         <button type="button" className="link" onClick={onClose} aria-label="Close panel" title="Close (Ctrl+\)">
           ✕
         </button>
@@ -177,25 +267,73 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
         className="companion-box"
         onSubmit={(e) => {
           e.preventDefault();
-          void run(query);
+          const q = query.trim();
+          if (q.startsWith("/")) setQuery(q.slice(1).trimStart());
+          else if (q.startsWith("?")) void ask(q.slice(1));
+          else if (about || looksLikeQuestion(q)) void ask(q);
+          else void run(q);
         }}
       >
+        {about && (
+          <div className="ask-about-chip">
+            <span>Asking about “{about.length > 80 ? `${about.slice(0, 80)}…` : about}”</span>
+            <button type="button" className="link" aria-label="Don’t ask about this passage" onClick={() => setAbout(null)}>
+              ✕
+            </button>
+          </div>
+        )}
         <input
           ref={input}
           type="search"
           value={query}
-          placeholder="Search your books and notes…"
+          placeholder={about ? "Ask about this passage…" : "Search, or ask a question…"}
           aria-label="Search your books and notes"
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
               if (query) setQuery("");
+              else if (about) setAbout(null);
               else onClose();
             }
           }}
         />
+        <button type="button" className="ask-button" disabled={!query.trim()} onClick={() => void ask(query.replace(/^[?/]/, ""))} title="Ask the learning buddy (Enter on a question)">
+          Ask
+        </button>
       </form>
+      {showSettings && (
+        <AiSettingsForm
+          current={settings}
+          onCancel={() => {
+            pendingQuestion.current = null;
+            setShowSettings(false);
+          }}
+          onSave={(next) => {
+            saveAiSettings(next);
+            setSettings(next);
+            setShowSettings(false);
+            const q = pendingQuestion.current;
+            pendingQuestion.current = null;
+            if (q && isConfigured(next)) void ask(q, next);
+          }}
+        />
+      )}
+      <AskThread
+        exchanges={exchanges}
+        onOpen={onOpen}
+        saveLabel={saveTarget.label}
+        onStop={() => abort.current?.abort()}
+        onClear={() => {
+          abort.current?.abort();
+          setExchanges(() => []);
+        }}
+        onSave={(x) => {
+          void onSaveDiscussion(saveTarget.notePath, x.about ? `About “${x.about}”: ${x.question}` : x.question, answerForNote(x.answer, x.sources))
+            .then(() => setExchanges((prev) => prev.map((e) => (e.id === x.id ? { ...e, savedTo: saveTarget.label } : e))))
+            .catch(() => setExchanges((prev) => prev.map((e) => (e.id === x.id ? { ...e, state: "error", error: "Couldn’t save to the note." } : e))));
+        }}
+      />
       <div className="scope" role="group" aria-label="Where to search">
         {(["all", "book"] as const).map((s) => (
           <button key={s} type="button" className={`chip${scope === s ? " active" : ""}`} aria-pressed={scope === s} onClick={() => setScope(s)}>
@@ -221,7 +359,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
                   }}
                 >
                   <span className="result-meta">
-                    <span className={`kind ${c.kind}`}>{KIND_LABEL[c.kind]}</span>
+                    <span className={`kind kind-${c.kind}`}>{KIND_LABEL[c.kind]}</span>
                     <span className="result-title">
                       {c.title}
                       {c.section && c.section !== c.title ? ` · ${c.section}` : ""}

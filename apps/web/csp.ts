@@ -18,8 +18,8 @@ export const CSP = [
   "font-src 'self' blob: data:",
   "media-src 'self' blob: data:",
   "frame-src 'self' blob:",
-  // https: is for AI providers chosen by the user (milestone 6).
-  "connect-src 'self' blob: data: https:",
+  // https: and localhost are for the AI provider you choose (e.g. a local Ollama).
+  "connect-src 'self' blob: data: https: http://localhost:* http://127.0.0.1:*",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'none'",

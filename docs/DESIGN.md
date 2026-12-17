@@ -169,6 +169,15 @@ One side panel, toggled with `⌘\`. It has **no tabs**, because switching tabs 
 - **Results and answers appear as cards** in a single stream. Any card can be saved to a note: into the highlight's `## Discussion`, otherwise into the book note.
 - **`/notes`** shows this book's notes as a card. The full notes view lives outside the reader, in the library.
 
+**As built in v1 (milestone 6):**
+- Enter decides: a question (ends in `?`, or starts with a question word in English or Vietnamese) asks; anything else searches. `?` forces ask, `/` forces search, and the **Ask** button always asks.
+- Scope is the **Everywhere / This book** chip. Toolbar **Ask** on selected text adds an "About: …" chip, and that passage is sent with the question.
+- The app finds up to 8 passages (the same hybrid search), numbers them, and sends them with the question. The answer cites them as ① ②; clicking one previews the passage, with "Go there".
+- The last 6 questions and answers go along, so follow-ups work. "New conversation" clears it. Each book keeps its own conversation while the app is open.
+- **Save to note** appends `- **me** (date): …` and `- **ai** (date): …` under `## Discussion` in the focused highlight's note, or the book note. Citations become `[[note]]` links or "(Book, Chapter)".
+- **AI settings:** Claude with your own Anthropic API key (default), or any OpenAI-compatible server such as Ollama or LM Studio. The key is stored on this device only (app storage, never in the vault), and requests go straight from the app to the service.
+- Not yet: chapter scope, `@all`/`@notes`, `/notes`, and quick prompts (Explain, Summarise, Translate).
+
 **Rules for not interrupting:**
 1. Citations open a preview; you only move if you click "Go there", which adds a "← Back to where I was" chip.
 2. The panel never takes page-turn keys or swipes.
@@ -230,7 +239,7 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 3. Highlights: highlight → Markdown note, shown again on reopen, found again from the quote. ✅
 4. Index and search: chunking, keyword + meaning search (on-device model), search panel. ✅
 5. Related list: shown after each highlight, click to link, Load more, search to link. ✅
-6. Ask/Search box: chat with citations, scope, saving to a note.
+6. Ask/Search box: chat with citations, scope, saving to a note. ✅
 
 ## Prior art
 

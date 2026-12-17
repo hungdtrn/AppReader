@@ -12,6 +12,7 @@
     "e2e": "node --test --test-concurrency=1 --test-reporter=spec e2e/*.e2e.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.22.0",
     "@appreader/core": "workspace:*",
     "@huggingface/transformers": "4.3.2",
     "@tauri-apps/api": "^2.13.0",

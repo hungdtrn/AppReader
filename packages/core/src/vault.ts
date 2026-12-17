@@ -1,5 +1,6 @@
 import { parseMarkdown, stringifyMarkdown, updateFrontmatter } from "./frontmatter";
 import type { VaultFS } from "./fs";
+import { appendDiscussion } from "./ask";
 import { type Highlight, type HighlightPatch, HighlightStore, type NewHighlight } from "./highlights";
 import { newId } from "./ids";
 import { extname, joinPath, safeFileName, stripExtension } from "./paths";
@@ -218,6 +219,13 @@ export class Vault {
   /** Adds (or removes) a [[link]] to another note under the highlight's "## Related". */
   linkFromHighlight(h: Highlight, target: string, present: boolean, reason?: string): Promise<Highlight> {
     return this.highlightStore.setLink(h, target, present, reason);
+  }
+
+  /** Appends a question and answer to a note's "## Discussion" section. */
+  saveDiscussion(notePath: string, question: string, answer: string): Promise<void> {
+    return this.withFile(notePath, async () => {
+      await this.fs.writeText(notePath, appendDiscussion(await this.fs.readText(notePath), question, answer));
+    });
   }
 
   /** Deletes a highlight's note and its embed in the book note. */

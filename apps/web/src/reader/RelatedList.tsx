@@ -123,7 +123,7 @@ export function RelatedList({ service, highlight, onLink }: Props) {
                 onClick={() => void toggle(target)}
               >
                 <span className="result-meta">
-                  {chunk && <span className={`kind ${chunk.kind}`}>{KIND_LABEL[chunk.kind]}</span>}
+                  {chunk && <span className={`kind kind-${chunk.kind}`}>{KIND_LABEL[chunk.kind]}</span>}
                   <span className="result-title">{target}</span>
                   <span className="link-state">{isLinked ? "✓ Linked" : "+ Link"}</span>
                 </span>

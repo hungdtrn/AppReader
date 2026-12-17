@@ -298,7 +298,21 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
     [showPanel],
   );
 
+  const pendingAsk = useRef<string | null>(null);
+  const askAbout = useCallback(
+    (text: string) => {
+      if (panelRef.current) panelRef.current.askAbout(text);
+      else pendingAsk.current = text;
+      showPanel(true);
+    },
+    [showPanel],
+  );
+
   useEffect(() => {
+    if (panelOpen && pendingAsk.current !== null && panelRef.current) {
+      panelRef.current.askAbout(pendingAsk.current);
+      pendingAsk.current = null;
+    }
     if (panelOpen && pendingSearch.current !== null && panelRef.current) {
       panelRef.current.search(pendingSearch.current);
       pendingSearch.current = null;
@@ -343,7 +357,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           });
           break;
         case "ask":
-          showToast("Ask AI arrives in milestone 6.");
+          askAbout(sel.text);
           break;
         case "search":
           searchFor(sel.text);
@@ -351,7 +365,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
       }
       clearSelection();
     },
-    [clearSelection, createHighlight, searchFor, showToast],
+    [askAbout, clearSelection, createHighlight, searchFor, showToast],
   );
 
   // Ctrl+K on a closed panel: focus its box once it has opened.
@@ -792,6 +806,10 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           documentId={doc.id}
           onOpen={openHit}
           onClose={() => showPanel(false)}
+          saveTarget={focused ? { notePath: focused.notePath, label: "this highlight’s note" } : { notePath: docRef.current.notePath, label: "the book’s note" }}
+          onSaveDiscussion={(notePath, question, answer) =>
+            queue(() => vault.saveDiscussion(notePath, question, answer)).then(() => void search.indexer.noteChanged(notePath))
+          }
           related={focused ? { highlight: focused, onLink: (target, present) => linkHighlight(focused.id, target, present) } : null}
         />
       )}

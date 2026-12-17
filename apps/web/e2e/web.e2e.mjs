@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(here, "../../../tests/fixtures");
@@ -20,9 +21,11 @@ const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-web-e2e-s
 mkdirSync(SHOTS, { recursive: true });
 
 let server;
+let ai; // stand-in AI server (milestone 6)
 let browser;
 let page;
 const problems = []; // page errors and CSP violations
+let currentStep = "";
 
 /** A file in the browser-storage vault (retried: the app may be replacing it). */
 const vaultFile = async (dir, name) => {
@@ -64,16 +67,16 @@ async function backToLibrary() {
 }
 
 /** Select the first `chars` characters of a chapter 3 paragraph in the book frame. */
-async function selectInBook(chars, startsWith = "Bản đồ không phải") {
+async function selectInBook(chars, startsWith = "Bản đồ không phải", nth = 0) {
   const frame = bookFrame();
-  const box = await frame.evaluate(([n, start]) => {
-    const p = [...document.querySelectorAll("p")].find((el) => el.textContent.startsWith(start));
+  const box = await frame.evaluate(([n, start, k]) => {
+    const p = [...document.querySelectorAll("p")].filter((el) => el.textContent.startsWith(start))[k];
     const r = document.createRange();
     r.setStart(p.firstChild, 0);
     r.setEnd(p.firstChild, n);
     const rect = r.getClientRects()[0];
     return { x: rect.left, y: rect.top + rect.height / 2, w: rect.width };
-  }, [chars, startsWith]);
+  }, [chars, startsWith, nth]);
   const frameBox = await (await frame.frameElement()).boundingBox();
   const y = frameBox.y + box.y;
   await page.mouse.move(frameBox.x + box.x + 1, y);
@@ -129,6 +132,7 @@ async function clickInBook(startsWith) {
 }
 
 before(async () => {
+  ai = await startMockAI();
   server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], {
     cwd: resolve(here, ".."),
     stdio: "ignore",
@@ -144,7 +148,7 @@ before(async () => {
   });
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: URL.slice(0, -1) });
   page = await ctx.newPage();
-  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}\n${e.stack ?? ""}`));
+  page.on("pageerror", (e) => problems.push(`[${currentStep}] pageerror: ${e.message}\n${e.stack ?? ""}`));
   page.on("console", (m) => {
     if (m.type() === "error" || /Content Security Policy|Refused/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`);
   });
@@ -160,12 +164,14 @@ before(async () => {
 });
 
 after(async () => {
+  await ai?.close();
   await browser?.close();
   if (server) process.kill(-server.pid);
 });
 
 const step = (name, fn) =>
   test(name, async () => {
+    currentStep = name.split(" ")[0];
     try {
       await fn();
     } catch (e) {
@@ -653,6 +659,157 @@ describe("web app", { timeout: 180000 }, () => {
     await openBook("Maps and Territories");
     assert.equal(await page.locator(".reader-status.error").count(), 0);
     assert.match(await page.locator(".reader-title").textContent(), /Chương 3|Chapter/);
+    await backToLibrary();
+  });
+
+  // ── Ask the learning buddy (milestone 6) ──────────────────────────────
+
+  const box = () => page.getByLabel("Search your books and notes");
+  const lastRequest = () => ai.requests.at(-1);
+  const lastUserText = () => {
+    const msgs = lastRequest().body.messages;
+    const m = msgs.at(-1);
+    return typeof m.content === "string" ? m.content : m.content.map((b) => b.text).join("");
+  };
+  async function waitAnswered(n) {
+    await page.waitForFunction((k) => document.querySelectorAll(".exchange.done, .exchange.error").length >= k, n, { timeout: 15000 });
+  }
+  async function aiSettings({ provider = "anthropic", key = "", url = ai.url, model } = {}) {
+    if ((await page.locator(".ai-settings").count()) === 0) await page.getByRole("button", { name: "AI settings" }).click();
+    const form = page.locator(".ai-settings");
+    await form.locator("select").selectOption(provider);
+    await form.locator("input[type=password]").fill(key);
+    if (model) await form.getByLabel("Model").fill(model);
+    await form.getByLabel("Server address (optional)").fill(url);
+    await form.getByRole("button", { name: "Save" }).click();
+  }
+
+  step("W29 asking a question first asks for AI settings, then answers with numbered sources from the library", async () => {
+    await openBook("Maps and Territories");
+    await indexReady();
+    await page.keyboard.press("Control+k");
+    await box().fill("Bản đồ khác lãnh thổ thế nào?");
+    await page.keyboard.press("Enter");
+    await page.locator(".ai-settings").waitFor();
+    await aiSettings({ key: "test-key" });
+    await waitAnswered(1);
+    const req = lastRequest();
+    assert.equal(req.path, "/v1/messages");
+    assert.ok(req.headers["x-api-key"] === "test-key" || req.headers.authorization === "Bearer test-key", "sends the key");
+    assert.equal(req.body.model, "claude-opus-5-5");
+    assert.equal(req.body.stream, true);
+    assert.match(req.headers["anthropic-beta"], /server-side-fallback-2026-07-01/);
+    assert.equal(req.body.fallbacks, "default");
+    const sent = lastUserText();
+    assert.match(sent, /<source n="1" title="[^"]+">\n/);
+    assert.match(sent, /<question>\nBản đồ khác lãnh thổ thế nào\?\n<\/question>$/);
+    assert.match(await page.locator(".exchange .ask-a").first().textContent(), /^You asked: Bản đồ khác lãnh thổ thế nào\?/);
+    assert.ok((await page.locator(".exchange .cite").count()) >= 1, "citations shown");
+    assert.equal(await box().inputValue(), "", "the box is cleared");
+    // The key stays on this device: nothing in the vault mentions it.
+    for (const dir of [".appreader", "books", "notes"]) {
+      for (const name of await vaultList(dir)) {
+        if (name.endsWith(".md") || name.endsWith(".json")) assert.doesNotMatch(await vaultFile(dir, name), /test-key/, `${dir}/${name}`);
+      }
+    }
+  });
+
+  step("W30 a citation shows its passage; Go there jumps to it, with Back", async () => {
+    await page.locator(".exchange .cite").first().click();
+    const preview = page.locator(".cite-preview");
+    await preview.waitFor();
+    assert.ok((await preview.locator(".result-title").textContent()).length > 0);
+    assert.ok((await preview.locator(".cite-text").textContent()).length > 0);
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.locator(".toc li button", { hasText: "Chapter 1" }).click();
+    await page.waitForTimeout(800);
+    await preview.getByRole("button", { name: "Go there" }).click();
+    // A passage in this book: the reader moves, with a way back. Another book or a note: it opens.
+    await page.waitForFunction(() => document.querySelector(".back-chip") || !document.querySelector(".reader-title")?.textContent.startsWith("Maps and Territories"), null, { timeout: 15000 });
+    if (await page.getByRole("button", { name: "← Back to where I was" }).count()) {
+      await page.getByRole("button", { name: "← Back to where I was" }).click();
+    } else {
+      await backToLibrary();
+      await openBook("Maps and Territories");
+      await page.keyboard.press("Control+k");
+    }
+  });
+
+  step("W31 asking about selected text sends the passage; Save to note writes the exchange into the highlight's note", async () => {
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.locator(".toc li button", { hasText: "Chương 3" }).click();
+    await page.waitForTimeout(800);
+    // Focus the highlight from W22, so its note is where answers are saved.
+    await clickInBook("Bản đồ không phải");
+    await page.waitForFunction(() => /Bản đồ không phải/.test(document.querySelector(".related-quote")?.textContent ?? ""), null, { timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await page.locator(".hl-card").getByRole("button", { name: "Close" }).click().catch(() => {});
+    await selectInBook(13, "Khi đọc sách", 1); // not the highlighted one
+    await page.locator(".sel-toolbar button", { hasText: "Ask" }).click();
+    await page.locator(".ask-about-chip").waitFor();
+    assert.match(await page.locator(".ask-about-chip").textContent(), /Khi đọc sách/);
+    await box().fill("Vì sao?");
+    await page.keyboard.press("Enter");
+    await waitAnswered(2);
+    assert.match(lastUserText(), /^<selected_passage>\nKhi đọc sách,\n<\/selected_passage>/);
+    // Earlier questions go along, so follow-ups make sense.
+    assert.equal(lastRequest().body.messages.length, 3);
+    assert.equal(lastRequest().body.messages[0].content, "Bản đồ khác lãnh thổ thế nào?");
+
+    await page.locator(".exchange").last().getByRole("button", { name: "Save to note" }).click();
+    await page.locator(".exchange").last().getByText("Saved to this highlight’s note").waitFor();
+    const note = (await highlightNotes()).find((n) => n.fm.quote?.replace(/^"/, "").startsWith("Bản đồ không phải"));
+    const discussion = note.text.split("\n## Discussion\n\n")[1];
+    assert.ok(discussion, "has a Discussion section");
+    assert.match(discussion, /^- \*\*me\*\* \(\d{4}-\d\d-\d\d\): About “Khi đọc sách,”: Vì sao\?\n- \*\*ai\*\* \(\d{4}-\d\d-\d\d\): You asked: Vì sao\?/);
+    assert.doesNotMatch(discussion, /\[\d\]/, "citations became links or book references");
+    assert.match(note.text, /## Related\n\n- \[\[Map and territory\]\]/, "links are kept");
+  });
+
+  step("W32 short words still just search; '?' forces a question and '/' a search", async () => {
+    const before = ai.requests.length;
+    await box().fill("lãnh thổ");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelectorAll(".companion .result").length > 0, null, { timeout: 10000 });
+    await box().fill("/why is this here?");
+    await page.keyboard.press("Enter");
+    assert.equal(await box().inputValue(), "why is this here?");
+    await page.waitForTimeout(300);
+    assert.equal(ai.requests.length, before, "no AI request for searches");
+    await box().fill("?lãnh thổ");
+    await page.keyboard.press("Enter");
+    await waitAnswered(3);
+    assert.equal(ai.requests.length, before + 1);
+  });
+
+  step("W33 a rejected key and a refusal are explained; Stop and New conversation work", async () => {
+    await aiSettings({ key: "bad-key" });
+    await box().fill("What is a map?");
+    await page.keyboard.press("Enter");
+    await waitAnswered(4);
+    assert.match(await page.locator(".exchange").last().locator(".ask-error").textContent(), /rejected the API key/);
+    await aiSettings({ key: "test-key" });
+    await box().fill("What is a map? PLEASE REFUSE");
+    await page.keyboard.press("Enter");
+    await waitAnswered(5);
+    assert.match(await page.locator(".exchange").last().locator(".ask-error").textContent(), /declined/);
+    await page.getByRole("button", { name: "New conversation" }).click();
+    assert.equal(await page.locator(".exchange").count(), 0);
+  });
+
+  step("W34 an OpenAI-compatible server (e.g. Ollama) works too", async () => {
+    await aiSettings({ provider: "openai", key: "", url: `${ai.url}/v1`, model: "llama3.1" });
+    await box().fill("What is a territory?");
+    await page.keyboard.press("Enter");
+    await waitAnswered(1);
+    const req = lastRequest();
+    assert.equal(req.path, "/v1/chat/completions");
+    assert.equal(req.body.model, "llama3.1");
+    assert.equal(req.body.messages[0].role, "system");
+    assert.match(await page.locator(".exchange .ask-a").first().textContent(), /^You asked: What is a territory\?/);
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*401/.test(p));
+    assert.equal(unexpected.length, 0, unexpected.join("\n"));
+    await page.keyboard.press("Control+Backslash");
     await backToLibrary();
   });
 });

@@ -12,7 +12,7 @@ export class BrowserFS implements VaultFS {
   ) {}
 
   async readText(path: string): Promise<string> {
-    return (await this.file(path)).text();
+    return this.read(path, (f) => f.text());
   }
 
   async writeText(path: string, data: string): Promise<void> {
@@ -20,7 +20,23 @@ export class BrowserFS implements VaultFS {
   }
 
   async readBinary(path: string): Promise<Uint8Array> {
-    return new Uint8Array(await (await this.file(path)).arrayBuffer());
+    return new Uint8Array(await this.read(path, (f) => f.arrayBuffer()));
+  }
+
+  /**
+   * A File from the browser is a snapshot: if the file is saved again (by this
+   * app or another one) before it has been read, reading it throws
+   * NotReadableError. Take a fresh snapshot and try again.
+   */
+  private async read<T>(path: string, how: (f: File) => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await how(await this.file(path));
+      } catch (e) {
+        if (attempt >= 4 || (e as Error)?.name !== "NotReadableError") throw e;
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+      }
+    }
   }
 
   async writeBinary(path: string, data: Uint8Array): Promise<void> {

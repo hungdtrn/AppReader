@@ -726,8 +726,8 @@ button.danger { color: #b42318; }
 .result-meta { display: flex; gap: 6px; align-items: baseline; font-size: 12px; color: var(--muted); min-width: 0; }
 .result-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kind { font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); flex: none; }
-.kind.highlight { background: #fbefc4; border-color: #f2c94c; color: #5a4500; }
-.kind.note { background: #e3eefc; border-color: #9bbcf0; color: #1f3a5f; }
+.kind.kind-highlight { background: #fbefc4; border-color: #f2c94c; color: #5a4500; }
+.kind.kind-note { background: #e3eefc; border-color: #9bbcf0; color: #1f3a5f; }
 .snippet { font-size: 14px; line-height: 1.45; }
 .snippet mark { background: #fbefc4; color: inherit; border-radius: 2px; }
 .snippet.full { white-space: pre-wrap; }
@@ -752,7 +752,9 @@ button.danger { color: #b42318; }
   padding: 6px 8px 10px;
   max-height: 55%;
   overflow-y: auto;
-  flex: none;
+  /* Shrinks (and scrolls) when the settings form or the conversation need room. */
+  flex: 0 1 auto;
+  min-height: 72px;
 }
 .related-head { display: flex; flex-direction: column; gap: 2px; padding: 0 6px 6px; }
 .related-head strong { font-size: 13px; }
@@ -794,3 +796,90 @@ button.danger { color: #b42318; }
 .related-item .result-title { flex: 1; }
 .link-state { flex: none; font-size: 12px; color: var(--accent); font-weight: 600; }
 .related-item .snippet { font-size: 12.5px; }
+
+/* Ask (milestone 6) */
+.companion-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.companion-box input { flex: 1; min-width: 0; }
+.ask-button { flex: none; }
+.ask-about-chip {
+  flex-basis: 100%;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+.ask-about-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-settings-button { font-size: 12px; margin-left: auto; margin-right: 8px; }
+.ai-settings {
+  flex: none;
+  margin: 4px 14px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.ai-settings .hint { margin: 0; color: var(--muted); font-size: 12px; }
+.ai-settings label { display: flex; flex-direction: column; gap: 3px; }
+.ai-settings input, .ai-settings select {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: inherit;
+}
+.ai-settings-actions { display: flex; gap: 8px; align-items: center; }
+.ai-settings-actions span { flex: 1; }
+.ask-thread {
+  border-bottom: 1px solid var(--border);
+  padding: 6px 14px 10px;
+  overflow-y: auto;
+  max-height: 60%;
+  flex: 0 1 auto;
+  min-height: 72px;
+}
+.ask-thread-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 13px; }
+.exchange { margin-top: 10px; }
+.ask-q { margin: 0 0 4px; font-weight: 600; font-size: 13.5px; }
+.ask-about { display: block; font-weight: 400; color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+.ask-a { font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+.ask-wait { color: var(--muted); font-style: italic; }
+.ask-error { display: block; color: #b42318; font-size: 13px; }
+.cite {
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  vertical-align: super;
+  padding: 1px 5px;
+  margin: 0 1px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+.cite.active, .cite:hover { background: var(--accent); color: var(--accent-text); }
+.cite-preview {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+}
+.cite-text { margin: 4px 0; max-height: 160px; overflow-y: auto; white-space: pre-wrap; }
+.cite-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ask-actions { display: flex; gap: 10px; font-size: 12px; margin-top: 4px; }
+.ask-saved { color: var(--muted); }
+.cite-preview .result-meta { display: flex; }
+.cite-preview .kind { flex: 0 0 auto; }
+.cite-preview .result-title { flex: 1 1 auto; min-width: 0; }

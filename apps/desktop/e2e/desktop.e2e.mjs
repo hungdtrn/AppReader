@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { FIXTURES, startHarness, waitFor } from "./harness.mjs";
+import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 
 const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-e2e-shots");
 mkdirSync(SHOTS, { recursive: true });
@@ -124,12 +125,15 @@ async function backToLibrary() {
   await (await b.$(".library")).waitForExist({ timeout: 15000 });
 }
 
+let ai; // stand-in AI server (milestone 6)
 before(async () => {
+  ai = await startMockAI();
   h = await startHarness();
   b = await h.launch();
 });
 
 after(async () => {
+  await ai?.close();
   await b?.deleteSession().catch(() => {});
   await h?.stop();
 });
@@ -466,7 +470,67 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D22 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  const askBox = () => b.$('input[aria-label="Search your books and notes"]');
+  const answered = (n) =>
+    waitFor(async () => (await texts(".exchange.done, .exchange.error")).length >= n, { message: `${n} answer(s)`, timeout: 20000 });
+  const sentText = () => {
+    const m = ai.requests.at(-1).body.messages.at(-1);
+    return typeof m.content === "string" ? m.content : m.content.map((x) => x.text).join("");
+  };
+
+  step("D22 asking a question opens AI settings; after saving, the answer streams in with citations", async () => {
+    await openBook("Maps and Territories");
+    await clickOn("Bản đồ không phải");
+    await waitFor(async () => (await texts(".related-quote")).length === 1, { message: "Related for the highlight", timeout: 10000 });
+    await b.keys(["Escape"]);
+    await (await askBox()).setValue("Bản đồ khác lãnh thổ thế nào?");
+    await b.keys("Enter");
+    await (await b.$(".ai-settings")).waitForExist({ timeout: 5000 });
+    await (await b.$(".ai-settings select")).selectByAttribute("value", "anthropic");
+    await (await b.$('.ai-settings input[type="password"]')).setValue("desktop-key");
+    await (await b.$("//form[contains(@class,'ai-settings')]//label[contains(.,'Server address')]//input")).setValue(ai.url);
+    await (await b.$(".ai-settings").$("button=Save")).click();
+    await answered(1);
+    const req = ai.requests.at(-1);
+    assert.equal(req.path, "/v1/messages");
+    assert.ok(req.headers["x-api-key"] === "desktop-key" || req.headers.authorization === "Bearer desktop-key");
+    assert.match(sentText(), /<source n="1" title="[^"]+">/);
+    assert.match((await texts(".exchange .ask-a"))[0], /^You asked: Bản đồ khác lãnh thổ thế nào\?/);
+    assert.ok((await texts(".exchange .cite")).length >= 1, "citations");
+    await (await b.$$(".exchange .cite"))[0].click();
+    await (await b.$(".cite-preview")).waitForExist({ timeout: 5000 });
+    assert.ok((await text(".cite-preview .result-title")).length > 0);
+    await (await b.$(".cite-preview").$("button=Close")).click();
+  });
+
+  step("D23 Save to note writes the exchange into the highlight's note file; the key is not in the vault", async () => {
+    await (await b.$(".exchange").$("button=Save to note")).click();
+    await waitFor(async () => (await texts(".ask-saved")).some((t) => t.includes("this highlight’s note")), { message: "saved" });
+    const text = mapNote().text;
+    assert.match(text, /\n## Discussion\n\n- \*\*me\*\* \(\d{4}-\d\d-\d\d\): Bản đồ khác lãnh thổ thế nào\?\n- \*\*ai\*\* \(\d{4}-\d\d-\d\d\): You asked:/);
+    assert.match(text, /## Related\n\n- \[\[Map and territory\]\]\n- \[\[Cooking\]\]/, "links kept");
+    const files = (dir) => readdirSync(join(vault, dir)).filter((f) => /\.(md|json)$/.test(f));
+    for (const dir of ["books", "notes", ".appreader"]) for (const f of files(dir)) assert.doesNotMatch(readFileSync(join(vault, dir, f), "utf8"), /desktop-key/, `${dir}/${f}`);
+  });
+
+  step("D24 after restarting, the AI settings are kept: asking works straight away", async () => {
+    await b.deleteSession();
+    b = await h.launch();
+    await waitFor(async () => (await texts(".reader-title")).length === 1 || (await texts(".library")).length === 1, { message: "app back", timeout: 30000 });
+    if ((await texts(".reader-title")).length === 0) await openBook("Maps and Territories");
+    await b.keys(["Control", "k"]);
+    await (await askBox()).waitForExist({ timeout: 5000 });
+    const before = ai.requests.length;
+    await (await askBox()).setValue("Why does every map leave things out?");
+    await b.keys("Enter");
+    await answered(1);
+    assert.equal(ai.requests.length, before + 1);
+    assert.equal((await texts(".ai-settings")).length, 0, "no settings form");
+    await b.keys(["Control", "\\"]);
+    await backToLibrary();
+  });
+
+  step("D25 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

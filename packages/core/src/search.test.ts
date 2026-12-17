@@ -225,4 +225,25 @@ describe("Indexer", () => {
     await broken.refresh();
     expect(broken.status.error).toMatch(/bad zip/);
   });
+
+  it("a note deleted while it is being read just leaves the index, with no error", async () => {
+    const { fs, indexer } = await setup();
+    await fs.writeText("notes/Gone.md", "# Gone\n\nThe territory again.\n");
+    await indexer.start();
+    await indexer.refresh();
+    expect((await indexer.search("territory again")).some((h) => h.chunk.sourceId === "notes/Gone.md")).toBe(true);
+    // Deleted between "does it exist?" and reading it, as when a highlight is undone at once.
+    const readText = fs.readText.bind(fs);
+    fs.readText = async (path: string) => {
+      if (path === "notes/Gone.md") {
+        await fs.remove(path);
+        throw Object.assign(new Error("not found"), { name: "NotFoundError" });
+      }
+      return readText(path);
+    };
+    await fs.writeText("notes/Gone.md", "# Gone\n\nChanged.\n");
+    await expect(indexer.noteChanged("notes/Gone.md")).resolves.toBeUndefined();
+    expect((await indexer.search("territory again")).some((h) => h.chunk.sourceId === "notes/Gone.md")).toBe(false);
+    expect(indexer.status.error).toBeUndefined();
+  });
 });
