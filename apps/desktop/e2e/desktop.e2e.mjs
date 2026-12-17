@@ -35,6 +35,75 @@ const bookFrameInfo = () =>
     return { frames: frames.length, text: body.slice(0, 200), hasCanvas: docs.some((d) => d.querySelector("canvas")) };
   });
 
+/** Screen position of the first `chars` characters of a paragraph in the book. */
+const textBox = (startsWith, chars) =>
+  b.execute(
+    (t, n) => {
+      const docs = document.querySelector("foliate-view").renderer.getContents().map((c) => c.doc);
+      const doc = docs.find((d) => d?.body?.textContent.includes(t));
+      const p = [...doc.querySelectorAll("p")].find((el) => el.textContent.startsWith(t));
+      const r = doc.createRange();
+      r.setStart(p.firstChild, 0);
+      r.setEnd(p.firstChild, n);
+      const rect = r.getClientRects()[0];
+      const frame = doc.defaultView.frameElement.getBoundingClientRect();
+      const scale = frame.width / doc.defaultView.innerWidth || 1;
+      return { x: frame.left + rect.left * scale, y: frame.top + (rect.top + rect.height / 2) * scale, w: rect.width * scale };
+    },
+    startsWith,
+    chars,
+  );
+
+/** Drags the real mouse over the start of a paragraph, like a person selecting text. */
+async function dragOver(startsWith, chars) {
+  const box = await textBox(startsWith, chars);
+  await b.performActions([
+    {
+      type: "pointer",
+      id: "mouse",
+      parameters: { pointerType: "mouse" },
+      actions: [
+        { type: "pointerMove", x: Math.round(box.x + 1), y: Math.round(box.y), origin: "viewport" },
+        { type: "pointerDown", button: 0 },
+        { type: "pointerMove", x: Math.round(box.x + box.w / 2), y: Math.round(box.y), origin: "viewport", duration: 100 },
+        { type: "pointerMove", x: Math.round(box.x + box.w - 1), y: Math.round(box.y), origin: "viewport", duration: 100 },
+        { type: "pointerUp", button: 0 },
+      ],
+    },
+  ]);
+  await b.releaseActions();
+}
+
+/** Clicks the real mouse on the start of a paragraph. */
+async function clickOn(startsWith) {
+  const box = await textBox(startsWith, 10);
+  await b.performActions([
+    {
+      type: "pointer",
+      id: "mouse",
+      parameters: { pointerType: "mouse" },
+      actions: [
+        { type: "pointerMove", x: Math.round(box.x + box.w / 2), y: Math.round(box.y), origin: "viewport" },
+        { type: "pointerDown", button: 0 },
+        { type: "pointerUp", button: 0 },
+      ],
+    },
+  ]);
+  await b.releaseActions();
+}
+
+const drawnIds = async () => ((await b.execute(() => document.querySelector(".book-view")?.dataset.drawn)) ?? "").split(" ").filter(Boolean);
+
+/** Highlight notes on disk, with a few frontmatter fields. */
+const highlightNotes = () =>
+  readdirSync(join(vault, "notes"))
+    .filter((f) => f.endsWith(".md"))
+    .map((name) => {
+      const text = readFileSync(join(vault, "notes", name), "utf8");
+      const field = (k) => text.match(new RegExp(`\\n${k}: (.*)\\n`))?.[1];
+      return { name, text, id: field("id"), color: field("color"), location: field("location"), quote: field("quote") };
+    });
+
 async function addBooks(files) {
   const input = await b.$('input[type="file"]');
   // WebDriver uploads one path per call on a multiple file input.
@@ -137,34 +206,7 @@ describe("desktop app", { timeout: 300000 }, () => {
   });
 
   step("D6 selecting text shows the toolbar, and Copy puts the text and source on the clipboard", async () => {
-    // Drag the real mouse over the first sentence of chapter 3.
-    const box = await b.execute(() => {
-      const docs = document.querySelector("foliate-view").renderer.getContents().map((c) => c.doc);
-      const doc = docs.find((d) => d?.body?.innerText.includes("Bản đồ không phải"));
-      const p = [...doc.querySelectorAll("p")].find((el) => el.textContent.startsWith("Bản đồ không phải"));
-      const r = doc.createRange();
-      r.setStart(p.firstChild, 0);
-      r.setEnd(p.firstChild, 30);
-      const rect = r.getClientRects()[0];
-      const frame = doc.defaultView.frameElement.getBoundingClientRect();
-      const scale = frame.width / doc.defaultView.innerWidth || 1;
-      return { x: frame.left + rect.left * scale, y: frame.top + (rect.top + rect.height / 2) * scale, w: rect.width * scale };
-    });
-    await b.performActions([
-      {
-        type: "pointer",
-        id: "mouse",
-        parameters: { pointerType: "mouse" },
-        actions: [
-          { type: "pointerMove", x: Math.round(box.x + 1), y: Math.round(box.y), origin: "viewport" },
-          { type: "pointerDown", button: 0 },
-          { type: "pointerMove", x: Math.round(box.x + box.w / 2), y: Math.round(box.y), origin: "viewport", duration: 100 },
-          { type: "pointerMove", x: Math.round(box.x + box.w - 1), y: Math.round(box.y), origin: "viewport", duration: 100 },
-          { type: "pointerUp", button: 0 },
-        ],
-      },
-    ]);
-    await b.releaseActions();
+    await dragOver("Bản đồ không phải", 30);
     await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
     assert.deepEqual(await texts(".sel-toolbar > button"), ["✦ Ask", "Search", "Copy"]);
     await h.screenshot(join(SHOTS, "D6-selection.png"));
@@ -186,7 +228,7 @@ describe("desktop app", { timeout: 300000 }, () => {
     const frame = await bookFrameInfo();
     assert.ok(frame.hasCanvas, "PDF page drawn");
     assert.match(frame.text, /Systems thinking/);
-    assert.equal(await text(".reader-tools button"), "Fit width");
+    assert.equal((await texts(".reader-tools button")).at(-1), "Fit width");
     const before = await text(".percent");
     await b.keys("ArrowRight");
     await waitFor(async () => (await text(".percent")) !== before, { message: "PDF page turn" });
@@ -229,7 +271,76 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D12 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  step("D12 highlighting with a key writes a note file and draws the highlight", async () => {
+    await openBook("Maps and Territories");
+    assert.match(await text(".reader-title"), /Chương 3/);
+    await dragOver("Bản đồ không phải", 30);
+    await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
+    await b.keys("2"); // green
+    const [note] = await waitFor(() => (highlightNotes().length === 1 ? highlightNotes() : null), { message: "highlight note" });
+    assert.match(note.name, /^\d{4}-\d{2}-\d{2} Bản đồ không phải là lãnh thổ\.md$/);
+    assert.equal(note.color, "green");
+    assert.equal(note.quote, "Bản đồ không phải là lãnh thổ.");
+    assert.match(note.text, /\ntype: highlight\n/);
+    assert.match(note.text, /\n---\n\n> Bản đồ không phải là lãnh thổ\.\n$/);
+    await waitFor(async () => (await drawnIds()).includes(note.id), { message: "highlight drawn" });
+    await waitFor(() => readNote(noteWithTitle("Maps and Territories")).includes(`![[${note.name.slice(0, -3)}]]`), {
+      message: "embed in book note",
+    });
+    await h.screenshot(join(SHOTS, "D12-highlight.png"));
+  });
+
+  step("D13 clicking the highlight opens its card; thoughts and colour go into the note file", async () => {
+    await clickOn("Bản đồ không phải");
+    await waitFor(async () => (await texts(".hl-card")).length === 1, { message: "highlight card" });
+    const area = await b.$(".hl-card textarea");
+    await area.addValue("Models are lossy.");
+    assert.equal(await b.execute(() => document.querySelector(".hl-card textarea").value), "Models are lossy.");
+    await (await b.$('.hl-card button[aria-label="Colour blue"]')).click();
+    await b.keys("Escape");
+    await waitFor(
+      () => {
+        const [n] = highlightNotes();
+        return n.color === "blue" && n.text.endsWith("> Bản đồ không phải là lãnh thổ.\n\nModels are lossy.\n");
+      },
+      { message: "note updated", timeout: 8000 },
+    ).catch(() => assert.fail(highlightNotes()[0].text));
+    await backToLibrary();
+  });
+
+  step("D14 after restarting the app, the highlight is drawn again", async () => {
+    const [note] = highlightNotes();
+    await b.deleteSession();
+    b = await h.launch();
+    await waitFor(async () => (await texts(".meta .title")).length === 3, { message: "library after restart", timeout: 20000 });
+    await openBook("Maps and Territories");
+    await waitFor(async () => (await drawnIds()).includes(note.id), { message: "highlight drawn after restart" });
+    assert.deepEqual(await texts(".reader-tools button"), ["Highlights (1)", "Contents", "A−", "A+"]);
+    await backToLibrary();
+  });
+
+  step("D15 a new edition of the book: the highlight is found again; deleting asks first and removes the note", async () => {
+    const [before] = highlightNotes();
+    cpSync(join(FIXTURES, "maps-book-revised.epub"), join(vault, "documents", "maps-book.epub"));
+    await openBook("Maps and Territories");
+    await waitFor(async () => (await drawnIds()).includes(before.id), { message: "highlight found again" });
+    const [after] = highlightNotes();
+    assert.notEqual(after.location, before.location);
+    assert.match(after.text, /Models are lossy\./);
+
+    await clickOn("Bản đồ không phải");
+    await waitFor(async () => (await texts(".hl-card")).length === 1, { message: "highlight card" });
+    await (await b.$(".hl-card").$("button=Delete")).click();
+    await waitFor(async () => (await text(".hl-confirm")) === "Delete this highlight and your note?", { message: "confirm" });
+    assert.equal(highlightNotes().length, 1);
+    await (await b.$(".hl-card").$("button.danger=Delete")).click();
+    await waitFor(() => highlightNotes().length === 0, { message: "note deleted" });
+    await waitFor(() => !readNote(noteWithTitle("Maps and Territories")).includes("![["), { message: "embed removed" });
+    await waitFor(async () => (await drawnIds()).length === 0, { message: "highlight erased" });
+    await backToLibrary();
+  });
+
+  step("D16 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

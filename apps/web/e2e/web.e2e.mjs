@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -71,6 +71,51 @@ async function selectInBook(chars) {
   await page.mouse.move(frameBox.x + box.x + box.w - 1, y, { steps: 5 });
   await page.mouse.up();
   await page.locator(".sel-toolbar").waitFor({ timeout: 5000 });
+}
+
+/** Ids of highlights currently drawn in the reader. */
+const drawn = async () => ((await page.locator(".book-view").getAttribute("data-drawn")) ?? "").split(" ").filter(Boolean);
+
+/** The single highlight note in the vault (parsed frontmatter + body). */
+async function highlightNotes() {
+  const names = await vaultList("notes");
+  const out = [];
+  for (const name of names) {
+    const text = await vaultFile("notes", name);
+    const fm = Object.fromEntries(
+      text
+        .split("\n---")[0]
+        .split("\n")
+        .slice(1)
+        .map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]),
+    );
+    out.push({ name, text, fm, body: text.slice(text.indexOf("\n---\n") + 5) });
+  }
+  return out;
+}
+
+async function waitForNotes(n) {
+  for (let i = 0; i < 40; i++) {
+    const notes = await highlightNotes();
+    if (notes.length === n) return notes;
+    await page.waitForTimeout(150);
+  }
+  assert.fail(`expected ${n} highlight notes, have ${(await highlightNotes()).length}`);
+}
+
+/** Clicks the middle of the first line of a text in the book frame. */
+async function clickInBook(startsWith) {
+  const frame = bookFrame();
+  const box = await frame.evaluate((t) => {
+    const p = [...document.querySelectorAll("p")].find((el) => el.textContent.startsWith(t));
+    const r = document.createRange();
+    r.setStart(p.firstChild, 0);
+    r.setEnd(p.firstChild, 10);
+    const rect = r.getClientRects()[0];
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }, startsWith);
+  const fb = await (await frame.frameElement()).boundingBox();
+  await page.mouse.click(fb.x + box.x, fb.y + box.y);
 }
 
 before(async () => {
@@ -201,5 +246,145 @@ describe("web app", { timeout: 180000 }, () => {
     // The blocked book script is the one expected CSP report.
     const unexpected = problems.filter((p) => !/script-src|Refused to execute/.test(p));
     assert.deepEqual(unexpected, []);
+  });
+  step("W8 highlighting with a key creates a Markdown note and draws it", async () => {
+    await openBook("Maps and Territories");
+    assert.match(await page.locator(".reader-title").textContent(), /Chương 3/);
+    await selectInBook(30);
+    await page.keyboard.press("2"); // green
+    const [note] = await waitForNotes(1);
+    assert.match(note.name, /^\d{4}-\d{2}-\d{2} Bản đồ không phải là lãnh thổ\.md$/);
+    assert.equal(note.fm.type, "highlight");
+    assert.equal(note.fm.color, "green");
+    assert.equal(note.fm.quote, "Bản đồ không phải là lãnh thổ.");
+    assert.equal(note.fm.book, '"[[maps-book]]"');
+    assert.equal(note.fm.chapter, '"Chương 3: Bản đồ và lãnh thổ"');
+    assert.match(note.fm.after, /^Mỗi mô hình/);
+    assert.match(note.fm.location, /^epubcfi\(/);
+    assert.equal(note.body, "\n> Bản đồ không phải là lãnh thổ.\n");
+    await page.waitForFunction((id) => (document.querySelector(".book-view").dataset.drawn ?? "").includes(id), note.fm.id);
+    assert.match(await vaultFile("books", "maps-book.md"), new RegExp(`## Highlights\n\n!\\[\\[${note.name.replace(".md", "")}\\]\\]\n`));
+    assert.equal(await page.locator(".sel-toolbar").count(), 0);
+  });
+
+  step("W9 clicking a highlight opens its card: thoughts and colour are saved to the note", async () => {
+    await clickInBook("Bản đồ không phải");
+    await page.locator(".hl-card").waitFor();
+    await page.locator(".hl-card textarea").fill("Mô hình luôn bỏ bớt chi tiết.\nModels are lossy.");
+    await page.locator(".hl-card .sel-color.blue").click();
+    await page.keyboard.press("Escape");
+    await page.locator(".hl-card").waitFor({ state: "detached" });
+    for (let i = 0; i < 40; i++) {
+      const [n] = await highlightNotes();
+      if (n.fm.color === "blue" && n.body.includes("Models are lossy.")) break;
+      await page.waitForTimeout(150);
+    }
+    const [note] = await highlightNotes();
+    assert.equal(note.fm.color, "blue");
+    assert.equal(note.body, "\n> Bản đồ không phải là lãnh thổ.\n\nMô hình luôn bỏ bớt chi tiết.\nModels are lossy.\n");
+  });
+
+  step("W10 highlights come back after reopening, and the Highlights list jumps to them", async () => {
+    const [note] = await highlightNotes();
+    await backToLibrary();
+    await openBook("Maps and Territories");
+    await page.waitForFunction((id) => (document.querySelector(".book-view").dataset.drawn ?? "").includes(id), note.fm.id);
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.locator(".toc li button", { hasText: "Chapter 1" }).click();
+    await page.waitForFunction(() => /Chapter 1/.test(document.querySelector(".reader-title").textContent));
+    await page.getByRole("button", { name: "Highlights (1)" }).click();
+    assert.deepEqual(await page.locator(".hl-list .hl-quote").allTextContents(), ["Bản đồ không phải là lãnh thổ."]);
+    assert.match(await page.locator(".hl-list .hl-comment").textContent(), /Models are lossy/);
+    await page.locator(".hl-list li button").first().click();
+    await page.waitForFunction(() => /Chương 3/.test(document.querySelector(".reader-title").textContent));
+    await backToLibrary();
+  });
+
+  step("W11 after the book file changes (new edition), the highlight is found again and its position updated", async () => {
+    const [before] = await highlightNotes();
+    const revised = readFileSync(join(FIXTURES, "maps-book-revised.epub")).toString("base64");
+    await page.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("documents");
+      const w = await (await dir.getFileHandle("maps-book.epub")).createWritable();
+      await w.write(bytes);
+      await w.close();
+    }, revised);
+    await openBook("Maps and Territories");
+    await page.waitForFunction((id) => (document.querySelector(".book-view").dataset.drawn ?? "").includes(id), before.fm.id);
+    const [after] = await highlightNotes();
+    assert.notEqual(after.fm.location, before.fm.location);
+    assert.equal(after.fm.color, "blue"); // the rest of the note is kept
+    assert.match(after.body, /Models are lossy/);
+    await page.getByRole("button", { name: "Highlights (1)" }).click();
+    assert.equal(await page.locator(".hl-list .hl-lost").count(), 0);
+    await page.getByRole("button", { name: "Close highlights" }).click();
+  });
+
+  step("W12 deleting a highlight with your thoughts asks first, then removes the note and its embed", async () => {
+    await clickInBook("Bản đồ không phải");
+    await page.locator(".hl-card").waitFor();
+    await page.locator(".hl-card button", { hasText: "Delete" }).click();
+    await page.getByText("Delete this highlight and your note?").waitFor();
+    assert.equal((await highlightNotes()).length, 1);
+    await page.locator(".hl-card button.danger", { hasText: "Delete" }).click();
+    await waitForNotes(0);
+    for (let i = 0; i < 40 && /!\[\[/.test(await vaultFile("books", "maps-book.md")); i++) await page.waitForTimeout(150);
+    assert.doesNotMatch(await vaultFile("books", "maps-book.md"), /!\[\[/);
+    await page.waitForFunction(() => !document.querySelector(".book-view").dataset.drawn);
+  });
+
+  step("W13 quick-highlight: selecting highlights at once, Undo removes it, Alt-select only selects", async () => {
+    await page.getByRole("button", { name: /^Highlights/ }).click();
+    await page.getByLabel(/Highlight as soon as I select text/).check();
+    await page.getByRole("button", { name: "Close highlights" }).click();
+    await selectInBook(30).catch(() => {}); // no toolbar appears in this mode
+    const [note] = await waitForNotes(1);
+    assert.equal(note.fm.color, "yellow");
+    await page.locator(".hl-card").waitFor();
+    assert.equal(await page.locator(".sel-toolbar").count(), 0);
+    await page.locator(".hl-card button", { hasText: "Undo" }).click();
+    await waitForNotes(0);
+
+    await page.keyboard.down("Alt");
+    await selectInBook(30);
+    await page.keyboard.up("Alt");
+    assert.equal((await highlightNotes()).length, 0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /^Highlights/ }).click();
+    await page.getByLabel(/Highlight as soon as I select text/).uncheck();
+    await page.getByRole("button", { name: "Close highlights" }).click();
+    await backToLibrary();
+  });
+
+  step("W14 highlights work in PDFs too", async () => {
+    await openBook("Thinking Test PDF");
+    await page.keyboard.press("ArrowLeft"); // back to page 1
+    await page.waitForTimeout(800);
+    const frame = bookFrame();
+    const box = await frame.evaluate(() => {
+      const span = [...document.querySelectorAll(".textLayer span")].find((s) => s.textContent.startsWith("Systems thinking"));
+      const r = document.createRange();
+      r.setStart(span.firstChild, 0);
+      r.setEnd(span.firstChild, 16);
+      const rect = r.getBoundingClientRect();
+      return { x: rect.left, y: rect.top + rect.height / 2, w: rect.width };
+    });
+    const fb = await (await frame.frameElement()).boundingBox();
+    const scale = fb.width / (await frame.evaluate(() => window.innerWidth));
+    await page.mouse.move(fb.x + (box.x + 1) * scale, fb.y + box.y * scale);
+    await page.mouse.down();
+    await page.mouse.move(fb.x + (box.x + box.w - 1) * scale, fb.y + box.y * scale, { steps: 5 });
+    await page.mouse.up();
+    await page.locator(".sel-toolbar").waitFor();
+    await page.keyboard.press("h");
+    const [note] = await waitForNotes(1);
+    assert.match(note.fm.quote, /^Systems thinking/);
+    await page.waitForFunction((id) => (document.querySelector(".book-view").dataset.drawn ?? "").includes(id), note.fm.id);
+    assert.match(await vaultFile("books", "systems.md"), /## Highlights\n\n!\[\[/);
+    await backToLibrary();
+    await openBook("Thinking Test PDF");
+    await page.waitForFunction((id) => (document.querySelector(".book-view").dataset.drawn ?? "").includes(id), note.fm.id);
+    await backToLibrary();
   });
 });

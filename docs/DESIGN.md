@@ -70,6 +70,8 @@ Markdown with YAML frontmatter. **A highlight is a note** that has `quote` and `
 id: n_8f3a
 type: highlight            # highlight | note | document
 document: d_12
+book: "[[Science and Sanity]]"  # link to the book note, so Obsidian can follow it
+chapter: "Chapter 1"
 quote: "the map is not the territory"
 location: "epubcfi(/6/14!/4/2,/1:0,/1:28)"   # or "page=12;rect=..."
 before: "...words just before..."            # helps find the passage again
@@ -95,6 +97,9 @@ My take: models are always lossy.
 - **Backlinks** are computed by the index. The note on the other end of a link is not modified.
 - **Rejected suggestions** go in a small list kept on each device, not in the notes.
 - **The discussion thread** is a `## Discussion` section, so it renders in Obsidian too.
+- **Your thoughts** are the text between the quote and the first `## ` section. The app edits only that part, so sections added later (or by hand) stay.
+- **The book note** gets a `## Highlights` section listing `![[note]]` embeds, so the book's page in Obsidian shows every highlight.
+- **Notes are written one change at a time per file**, so saving your place and adding a highlight can't overwrite each other.
 
 ### Vault layout
 
@@ -199,7 +204,7 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 | In v1 | Later |
 |---|---|
 | EPUB + PDF reader, selection toolbar, highlights | Web articles and blogs (Readability), video |
-| Highlight → Markdown note | Graph view |
+| Highlight → Markdown note | Notes workspace: notes list, editor, `[[` autocomplete, backlinks, rename; graph view |
 | Related list with linking, Load more and search | Spaced-repetition review |
 | Companion panel: shared Ask/Search box | Mobile apps |
 | Desktop (Windows, macOS, Linux) + web in Chrome/Edge | Sync server, Rust core, CRDT merging |
@@ -211,13 +216,15 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 - **Builds run on GitHub Actions:** checks run on every push, and installers are built for version tags.
 - **AI:** you bring your own API key. Claude is the default, plus any OpenAI-compatible endpoint (which also covers Ollama).
 - **Embeddings** are computed on the device with a multilingual model (e.g. `multilingual-e5-small`), so Vietnamese and English notes are searched together. An API is optional.
+- **Notes workspace waits for v2.** In v1, notes are browsed and edited in Obsidian (or any editor); the vault folder opens there as-is.
+- **Every milestone ships with end-to-end tests** for the real desktop app (Linux, driven through its own folder dialog) and the web app, run in CI.
 - **Panel closed when you highlight:** on wide windows it opens automatically. On narrow windows, a "N related" hint appears next to the highlight.
 
 ## v1 milestones
 
 1. Skeleton: monorepo, desktop shell, opening a vault, library, CI. ✅
 2. Reader: EPUB + PDF via foliate-js, remember your place, selection toolbar. ✅
-3. Highlights: highlight → Markdown note, shown again on reopen, found again from the quote.
+3. Highlights: highlight → Markdown note, shown again on reopen, found again from the quote. ✅
 4. Index: file watcher, chunking, FTS5 + sqlite-vec, hybrid search.
 5. Related list: shown after each highlight, click to link, Load more, search to link.
 6. Ask/Search box: chat with citations, scope, saving to a note.

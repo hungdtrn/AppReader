@@ -7,9 +7,20 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 ## Status
 
 - **Milestone 1 (skeleton):** open a vault folder, add books, see your library. ✅
-- **Milestone 2 (reader):** read EPUB, PDF, MOBI/AZW3, FB2 and CBZ; title, author and cover read from the book; contents, text size, PDF fit; your place is saved in the book note; selection toolbar (Copy works; Highlight, Ask and Search arrive in milestones 3–6). ✅
+- **Milestone 2 (reader):** read EPUB, PDF, MOBI/AZW3, FB2 and CBZ; title, author and cover read from the book; contents, text size, PDF fit; your place is saved in the book note; selection toolbar (Copy works; Ask and Search arrive in milestones 4–6). ✅
+- **Milestone 3 (highlights):** highlight in EPUB and PDF; each highlight is a Markdown note in `notes/`, embedded in the book note; click a highlight to write your thoughts, change its colour or delete it; a Highlights list per book; highlights are found again from their quote when the book file changes; optional quick-highlight. ✅
 
 Reader keys: ← → turn pages, Space/Page Down next, Page Up previous. With text selected: H highlight, 1–4 colour, A ask, S search, Esc cancel.
+
+## Tests
+
+```bash
+pnpm test                                   # unit tests (packages/core)
+pnpm --filter @appreader/web build && pnpm --filter @appreader/web e2e        # web app in Chromium
+pnpm --filter @appreader/desktop tauri build --debug --no-bundle && pnpm --filter @appreader/desktop e2e   # real desktop app (Linux)
+```
+
+The desktop tests need Xvfb, webkit2gtk-driver, xdotool and `cargo install tauri-driver`. CI runs all three on every push.
 
 ## Project layout
 
@@ -28,7 +39,7 @@ A vault is a normal folder:
 ```
 documents/     your book files (epub, pdf, …)
 books/         one Markdown note per book (metadata and reading position in frontmatter)
-notes/         highlight notes and standalone notes (milestone 3)
+notes/         one Markdown note per highlight (open them in Obsidian)
 .appreader/    app data for this vault (e.g. cached covers)
 ```
 

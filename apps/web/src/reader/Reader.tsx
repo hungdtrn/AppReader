@@ -1,6 +1,8 @@
-import type { Document, Vault } from "@appreader/core";
+import type { Document, Highlight, HighlightColor, HighlightPatch, Vault } from "@appreader/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createView, type FoliateView, loadFoliate, type RelocateDetail, type TocItem } from "./foliate";
+import { type Annotation, createView, type FoliateView, loadFoliate, type RelocateDetail, type TocItem } from "./foliate";
+import { HighlightCard } from "./HighlightCard";
+import { COLOR_HEX, contextOf, drawHighlight, drawInPage, reanchor } from "./highlight-dom";
 import { readBookFile } from "./metadata";
 import { type BookSelection, HIGHLIGHT_COLORS, type SelectionAction, SelectionToolbar } from "./SelectionToolbar";
 
@@ -14,6 +16,7 @@ interface Props {
 const SAVE_DELAY_MS = 1500;
 const FONT_KEY = "appreader.fontScale";
 const ZOOM_KEY = "appreader.pdfZoom";
+const QUICK_KEY = "appreader.quickHighlight";
 
 function bookCSS(fontScale: number): string {
   return `
@@ -60,6 +63,11 @@ export function Reader({ vault, doc, onClose }: Props) {
   const [zoom, setZoom] = useState(() => localStorage.getItem(ZOOM_KEY) ?? "fit-page");
   const [selection, setSelection] = useState<BookSelection | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [highlights, setHighlightsState] = useState<Highlight[]>([]);
+  const [lost, setLost] = useState<ReadonlySet<string>>(new Set());
+  const [card, setCard] = useState<{ id: string; rect: BookSelection["rect"]; justCreated?: boolean } | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  const [quick, setQuick] = useState(() => localStorage.getItem(QUICK_KEY) === "1");
 
   // Latest values for event listeners registered once.
   const selectionRef = useRef<BookSelection | null>(null);
@@ -68,6 +76,131 @@ export function Reader({ vault, doc, onClose }: Props) {
   const pendingSave = useRef<{ progress: number; position: string } | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const savingRef = useRef<Promise<void>>(Promise.resolve());
+  const highlightsRef = useRef<Highlight[]>([]);
+  const lostRef = useRef<ReadonlySet<string>>(new Set());
+  const quickRef = useRef(quick);
+  quickRef.current = quick;
+  /** Note writes run one at a time, so a colour change and a comment can't clash. */
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
+  /** PDF page documents by page index, and what was drawn in each. */
+  const pdfPages = useRef(new Map<number, globalThis.Document>());
+  const pdfDrawn = useRef(new Map<globalThis.Document, { h: Highlight; rects: DOMRect[] }[]>());
+  /** Ids of highlights drawn on screen (also exposed as data-drawn, for tests). */
+  const drawnIds = useRef(new Set<string>());
+
+  const setHighlights = useCallback((list: Highlight[]) => {
+    highlightsRef.current = list;
+    setHighlightsState(list);
+  }, []);
+
+  const markDrawn = useCallback((id: string, drawn: boolean) => {
+    if (drawn) drawnIds.current.add(id);
+    else drawnIds.current.delete(id);
+    if (containerRef.current) containerRef.current.dataset.drawn = [...drawnIds.current].join(" ");
+  }, []);
+
+  const sectionOf = useCallback((h: Highlight): number => {
+    try {
+      return viewRef.current?.resolveCFI(h.location).index ?? -1;
+    } catch {
+      return -1;
+    }
+  }, []);
+
+  /** PDFs: draws the highlights of one page into the page's document. */
+  const drawPage = useCallback(
+    (index: number) => {
+      const view = viewRef.current;
+      const page = pdfPages.current.get(index);
+      if (!view || !page?.body) return;
+      for (const { h } of pdfDrawn.current.get(page) ?? []) markDrawn(h.id, false);
+      const items: { h: Highlight; range: Range }[] = [];
+      for (const h of highlightsRef.current) {
+        if (lostRef.current.has(h.id) || sectionOf(h) !== index) continue;
+        try {
+          const a = view.resolveCFI(h.location).anchor(page);
+          // The range comes from the page's frame, so `instanceof Range` would be false.
+          if ("collapsed" in a && !a.collapsed) items.push({ h, range: a });
+        } catch {
+          // Not on this page.
+        }
+      }
+      const drawn = drawInPage(page, items);
+      pdfDrawn.current.set(page, drawn);
+      for (const { h } of drawn) markDrawn(h.id, true);
+    },
+    [markDrawn, sectionOf],
+  );
+
+  const draw = useCallback(
+    (h: Highlight) => {
+      const view = viewRef.current;
+      if (!view || lostRef.current.has(h.id)) return;
+      if (view.isFixedLayout) drawPage(sectionOf(h));
+      else void view.addAnnotation({ value: h.location, color: COLOR_HEX[h.color] } satisfies Annotation);
+    },
+    [drawPage, sectionOf],
+  );
+
+  const undraw = useCallback(
+    (h: Highlight) => {
+      const view = viewRef.current;
+      markDrawn(h.id, false);
+      if (!view) return;
+      if (view.isFixedLayout) drawPage(sectionOf(h));
+      else void view.deleteAnnotation({ value: h.location });
+    },
+    [drawPage, markDrawn, sectionOf],
+  );
+
+  const queue = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
+    const next = writes.current.then(fn);
+    writes.current = next.catch(() => {});
+    return next;
+  }, []);
+
+  const createHighlight = useCallback(
+    (sel: BookSelection, color: HighlightColor): Promise<Highlight> =>
+      queue(async () => {
+        const { prefix, suffix } = contextOf(sel.range);
+        const chapter = viewRef.current?.lastLocation?.tocItem?.label;
+        const h = await vault.createHighlight(docRef.current, { quote: sel.text, prefix, suffix, location: sel.cfi, color, chapter });
+        setHighlights([...highlightsRef.current, h]);
+        draw(h);
+        return h;
+      }),
+    [draw, queue, setHighlights, vault],
+  );
+
+  const updateHighlight = useCallback(
+    (id: string, patch: HighlightPatch) =>
+      queue(async () => {
+        const current = highlightsRef.current.find((x) => x.id === id);
+        if (!current) return;
+        const next = await vault.updateHighlight(current, patch);
+        setHighlights(highlightsRef.current.map((x) => (x.id === id ? next : x)));
+        if (patch.color && patch.color !== current.color) draw(next);
+      }).catch((e) => {
+        console.error(e);
+        setToast("Couldn’t save the highlight note");
+      }),
+    [draw, queue, setHighlights, vault],
+  );
+
+  const deleteHighlight = useCallback(
+    (id: string) =>
+      queue(async () => {
+        const current = highlightsRef.current.find((x) => x.id === id);
+        if (!current) return;
+        await vault.deleteHighlight(docRef.current, current);
+        setHighlights(highlightsRef.current.filter((x) => x.id !== id));
+        undraw(current);
+      }).catch((e) => {
+        console.error(e);
+        setToast("Couldn’t delete the highlight note");
+      }),
+    [queue, setHighlights, undraw, vault],
+  );
 
   const showToast = useCallback((text: string) => setToast(text), []);
   useEffect(() => {
@@ -110,7 +243,10 @@ export function Reader({ vault, doc, onClose }: Props) {
           break;
         }
         case "highlight":
-          showToast("Highlights arrive in the next milestone.");
+          createHighlight(sel, action.color).catch((e) => {
+            console.error(e);
+            showToast("Couldn’t save the highlight");
+          });
           break;
         case "ask":
           showToast("Ask AI arrives in milestone 6.");
@@ -121,7 +257,7 @@ export function Reader({ vault, doc, onClose }: Props) {
       }
       clearSelection();
     },
-    [clearSelection, showToast],
+    [clearSelection, createHighlight, showToast],
   );
 
   /** Keys work whether focus is in the app or inside the book's frame. */
@@ -185,10 +321,51 @@ export function Reader({ vault, doc, onClose }: Props) {
       await view.open(book);
       if (cancelled) return;
 
+      // Highlights: check each still points at its quote; find it again if the book changed.
+      const docs = new Map<number, Promise<globalThis.Document | null>>();
+      const sectionDoc = (i: number) => {
+        if (!docs.has(i)) docs.set(i, Promise.resolve(view?.book.sections?.[i]?.createDocument?.() ?? null).catch(() => null));
+        return docs.get(i) as Promise<globalThis.Document | null>;
+      };
+      const loaded: Highlight[] = [];
+      const lostIds = new Set<string>();
+      for (const h of await vault.listHighlights(doc)) {
+        const result = await reanchor(view, h, sectionDoc).catch(() => ({ status: "ok" as const }));
+        if (result.status === "moved") {
+          loaded.push(await vault.updateHighlight(h, { location: result.location }).catch(() => ({ ...h, location: result.location })));
+        } else {
+          if (result.status === "lost") lostIds.add(h.id);
+          loaded.push(h);
+        }
+      }
+      if (cancelled) return;
+      lostRef.current = lostIds;
+      setLost(lostIds);
+      setHighlights(loaded);
+
+      view.addEventListener("draw-annotation", (e) => {
+        const { draw: drawWith, annotation } = (e as CustomEvent<{ draw: (f: typeof drawHighlight, o: object) => void; annotation: Annotation }>).detail;
+        drawWith(drawHighlight, { color: annotation.color });
+        const h = highlightsRef.current.find((x) => x.location === annotation.value);
+        if (h) markDrawn(h.id, true);
+      });
+      view.addEventListener("create-overlay", (e) => {
+        const { index } = (e as CustomEvent<{ index: number }>).detail;
+        for (const h of highlightsRef.current) if (sectionOf(h) === index) draw(h);
+      });
+      view.addEventListener("show-annotation", (e) => {
+        const { value, range } = (e as CustomEvent<{ value: string; range: Range }>).detail;
+        const h = highlightsRef.current.find((x) => x.location === value);
+        const owner = range?.startContainer?.ownerDocument;
+        const rect = h && owner ? rangeRectInWindow(range, owner) : null;
+        if (h && rect) setCard({ id: h.id, rect });
+      });
+
       view.addEventListener("relocate", (e) => {
         const detail = (e as CustomEvent<RelocateDetail>).detail;
         setLocation(detail);
         setSelection(null);
+        setCard(null);
         if (detail.cfi && Number.isFinite(detail.fraction)) {
           pendingSave.current = { progress: Math.round(detail.fraction * 10000) / 10000, position: detail.cfi };
           clearTimeout(saveTimer.current);
@@ -199,23 +376,75 @@ export function Reader({ vault, doc, onClose }: Props) {
       view.addEventListener("load", (e) => {
         const { doc: sectionDoc, index } = (e as CustomEvent<{ doc: globalThis.Document; index: number }>).detail;
         sectionDoc.addEventListener("keydown", onKey);
-        const readSelection = () => {
+        const readSelection = (plain = false) => {
           const sel = sectionDoc.getSelection();
           const text = sel?.toString().trim() ?? "";
           if (!sel || sel.isCollapsed || !text || !sel.rangeCount) return setSelection(null);
           const range = sel.getRangeAt(0);
           const rect = rangeRectInWindow(range, sectionDoc);
           if (!rect || !viewRef.current) return setSelection(null);
-          setSelection({ text, index, rect, cfi: viewRef.current.getCFI(index, range) });
+          const selection: BookSelection = { text, index, rect, range, cfi: viewRef.current.getCFI(index, range) };
+          // Quick-highlight: selecting highlights at once. A single word, or holding Alt/Option, selects only.
+          if (quickRef.current && !plain && /\s/.test(text)) {
+            setSelection(null);
+            createHighlight(selection, "yellow")
+              .then((h) => {
+                viewRef.current?.deselect();
+                setCard({ id: h.id, rect, justCreated: true });
+              })
+              .catch(() => showToast("Couldn’t save the highlight"));
+            return;
+          }
+          setSelection(selection);
         };
         // Show the toolbar when the selection is finished, not while dragging.
-        sectionDoc.addEventListener("pointerup", () => setTimeout(readSelection, 0));
+        sectionDoc.addEventListener("pointerup", (ev) => {
+          const plain = ev.altKey;
+          setTimeout(() => readSelection(plain), 0);
+        });
         sectionDoc.addEventListener("keyup", (ev) => {
           if (ev.shiftKey) readSelection();
         });
         sectionDoc.addEventListener("selectionchange", () => {
           if (sectionDoc.getSelection()?.isCollapsed) setSelection(null);
         });
+
+        // PDFs: draw highlights on the page, and open the card when one is clicked.
+        if (view?.isFixedLayout) {
+          pdfPages.current.set(index, sectionDoc);
+          drawPage(index);
+          // pdf.js fills the text layer after the page loads: draw again once it's there.
+          const textLayer = sectionDoc.querySelector(".textLayer");
+          if (textLayer) {
+            let t: ReturnType<typeof setTimeout> | undefined;
+            const observer = new MutationObserver(() => {
+              clearTimeout(t);
+              t = setTimeout(() => drawPage(index), 50);
+            });
+            observer.observe(textLayer, { childList: true, subtree: true });
+            setTimeout(() => observer.disconnect(), 10000);
+          }
+          sectionDoc.addEventListener("click", (ev) => {
+            if (!sectionDoc.getSelection()?.isCollapsed) return;
+            const hit = (pdfDrawn.current.get(sectionDoc) ?? []).find(({ rects }) =>
+              rects.some((r) => ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom),
+            );
+            if (!hit) return;
+            const box = hit.rects.reduce(
+              (a, r) => ({ top: Math.min(a.top, r.top), bottom: Math.max(a.bottom, r.bottom), left: Math.min(a.left, r.left), right: Math.max(a.right, r.right) }),
+              { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity },
+            );
+            const frame = sectionDoc.defaultView?.frameElement as HTMLElement | null;
+            if (!frame) return;
+            const f = frame.getBoundingClientRect();
+            const sx = frame.offsetWidth ? f.width / frame.offsetWidth : 1;
+            const sy = frame.offsetHeight ? f.height / frame.offsetHeight : 1;
+            setCard({
+              id: hit.h.id,
+              rect: { top: f.top + box.top * sy, bottom: f.top + box.bottom * sy, left: f.left + box.left * sx, right: f.left + box.right * sx },
+            });
+          });
+        }
       });
 
       setFixedLayout(view.isFixedLayout);
@@ -299,6 +528,9 @@ export function Reader({ vault, doc, onClose }: Props) {
           {chapter && <span className="chapter"> · {chapter}</span>}
         </div>
         <div className="reader-tools">
+          <button type="button" onClick={() => setListOpen((o) => !o)} aria-expanded={listOpen}>
+            Highlights{highlights.length ? ` (${highlights.length})` : ""}
+          </button>
           {toc.length > 0 && (
             <button type="button" onClick={() => setTocOpen((o) => !o)} aria-expanded={tocOpen}>
               Contents
@@ -369,7 +601,71 @@ export function Reader({ vault, doc, onClose }: Props) {
         </aside>
       )}
 
+      {listOpen && (
+        <aside className="toc hl-list" aria-label="Highlights">
+          <div className="toc-head">
+            <strong>Highlights</strong>
+            <button type="button" className="link" onClick={() => setListOpen(false)} aria-label="Close highlights">
+              ✕
+            </button>
+          </div>
+          {highlights.length === 0 ? (
+            <p className="hl-empty">Select text and pick a colour (or press H) to highlight it.</p>
+          ) : (
+            <ul>
+              {highlights.map((h) => (
+                <li key={h.id}>
+                  <button
+                    type="button"
+                    disabled={lost.has(h.id)}
+                    onClick={() => {
+                      void viewRef.current?.goTo(h.location);
+                      setListOpen(false);
+                    }}
+                  >
+                    <span className={`hl-dot ${h.color}`} aria-hidden="true" />
+                    <span className="hl-quote">{h.quote}</span>
+                    {h.comment && <span className="hl-comment">{h.comment}</span>}
+                    {lost.has(h.id) && <span className="hl-lost">Not found in this version of the book</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <label className="hl-quick">
+            <input
+              type="checkbox"
+              checked={quick}
+              onChange={(e) => {
+                setQuick(e.target.checked);
+                localStorage.setItem(QUICK_KEY, e.target.checked ? "1" : "0");
+              }}
+            />
+            Highlight as soon as I select text (hold Alt to just select)
+          </label>
+        </aside>
+      )}
+
       {selection && <SelectionToolbar selection={selection} onAction={runAction} />}
+      {card &&
+        (() => {
+          const h = highlights.find((x) => x.id === card.id);
+          return h ? (
+            <HighlightCard
+              key={h.id}
+              highlight={h}
+              rect={card.rect}
+              justCreated={card.justCreated}
+              onColor={(color) => void updateHighlight(h.id, { color })}
+              onComment={(comment) => void updateHighlight(h.id, { comment })}
+              onDelete={() => {
+                setCard(null);
+                void deleteHighlight(h.id);
+              }}
+              onClose={() => setCard(null)}
+            />
+          ) : null;
+        })()}
       {toast && (
         <div className="toast" role="status">
           {toast}

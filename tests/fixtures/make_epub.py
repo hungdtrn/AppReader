@@ -1,5 +1,9 @@
+# python3 make_epub.py out.epub [--revised]
+# --revised: a "new edition" with an extra paragraph at the start of each chapter,
+# so stored highlight positions no longer match and must be found again.
 import sys, zipfile, base64
 out = sys.argv[1]
+revised = "--revised" in sys.argv
 chapters = [
  ("Chapter 1: The Map", ["The map is not the territory. A map is a model of a place, and every model leaves things out.",
    "When we confuse the map with the territory, we argue about the drawing instead of the land.",
@@ -11,6 +15,8 @@ chapters = [
    "Khi đọc sách, ta ghi chú để nối ý mới với những gì đã biết.",
    "Ghi chú tốt luôn giữ liên kết về nguồn gốc của nó."] * 6),
 ]
+if revised:
+    chapters = [(t, ["Added in the second edition: this paragraph is new."] + paras) for t, paras in chapters]
 png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 with zipfile.ZipFile(out, "w") as z:
     z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)

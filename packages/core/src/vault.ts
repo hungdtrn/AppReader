@@ -1,5 +1,6 @@
 import { parseMarkdown, stringifyMarkdown, updateFrontmatter } from "./frontmatter";
 import type { VaultFS } from "./fs";
+import { type Highlight, type HighlightPatch, HighlightStore, type NewHighlight } from "./highlights";
 import { newId } from "./ids";
 import { extname, joinPath, safeFileName, stripExtension } from "./paths";
 
@@ -62,7 +63,30 @@ function today(): string {
  * notes. See docs/DESIGN.md.
  */
 export class Vault {
-  private constructor(readonly fs: VaultFS) {}
+  private readonly highlightStore: HighlightStore;
+  /** Read-modify-write of one file at a time, so two changes can't overwrite each other. */
+  private readonly locks = new Map<string, Promise<unknown>>();
+
+  private constructor(readonly fs: VaultFS) {
+    this.highlightStore = new HighlightStore(
+      fs,
+      VAULT_DIRS.notes,
+      (dir, base, ext) => this.uniquePath(dir, base, ext),
+      (path, fn) => this.withFile(path, fn),
+    );
+  }
+
+  /** Runs `fn` after any earlier change to the same file has finished. */
+  withFile<T>(path: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(path) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.catch(() => {});
+    this.locks.set(path, settled);
+    void settled.then(() => {
+      if (this.locks.get(path) === settled) this.locks.delete(path);
+    });
+    return next;
+  }
 
   /** Opens a folder as a vault, creating the vault layout if it is missing. */
   static async open(fs: VaultFS): Promise<Vault> {
@@ -121,7 +145,11 @@ export class Vault {
    * Updates fields in a document's book note, leaving the rest of the note
    * (your notes, other fields) untouched. Returns the updated document.
    */
-  async updateDocument(doc: Document, patch: DocumentPatch): Promise<Document> {
+  updateDocument(doc: Document, patch: DocumentPatch): Promise<Document> {
+    return this.withFile(doc.notePath, () => this.writeDocumentPatch(doc, patch));
+  }
+
+  private async writeDocumentPatch(doc: Document, patch: DocumentPatch): Promise<Document> {
     let text = updateFrontmatter(await this.fs.readText(doc.notePath), patch);
     // The note's heading was written from the old title: keep it in step,
     // unless you've changed it yourself.
@@ -156,6 +184,26 @@ export class Vault {
   async readCover(doc: Document): Promise<Uint8Array | null> {
     const path = this.coverPath(doc);
     return (await this.fs.exists(path)) ? this.fs.readBinary(path) : null;
+  }
+
+  /** Highlights made in a document, oldest first. */
+  listHighlights(doc: Document): Promise<Highlight[]> {
+    return this.highlightStore.list(doc.id);
+  }
+
+  /** Creates a highlight note in notes/ and embeds it in the book note. */
+  createHighlight(doc: Document, input: NewHighlight): Promise<Highlight> {
+    return this.highlightStore.create(doc.id, doc.notePath, input);
+  }
+
+  /** Changes a highlight's colour, your thoughts, or (after finding it again) its position. */
+  updateHighlight(h: Highlight, patch: HighlightPatch): Promise<Highlight> {
+    return this.highlightStore.update(h, patch);
+  }
+
+  /** Deletes a highlight's note and its embed in the book note. */
+  deleteHighlight(doc: Document, h: Highlight): Promise<void> {
+    return this.highlightStore.remove(h, doc.notePath);
   }
 
   /** Copies a book file into documents/ and creates its book note. */

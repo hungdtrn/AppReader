@@ -20,6 +20,18 @@ export interface FoliateBook {
     language?: string | string[];
   };
   getCover?(): Promise<Blob | null> | Blob | null;
+  sections?: { cfi?: string; createDocument?(): Promise<globalThis.Document> }[];
+}
+
+/** A drawn annotation: `value` is its CFI; other fields are ours. */
+export interface Annotation {
+  value: string;
+  color?: string;
+}
+
+export interface Resolved {
+  index: number;
+  anchor: (doc: globalThis.Document) => Range | Element;
 }
 
 export interface RelocateDetail {
@@ -33,6 +45,7 @@ export interface RelocateDetail {
 
 export interface FoliateRenderer extends HTMLElement {
   setStyles?(css: string): void;
+  getContents(): { doc: globalThis.Document; index?: number }[];
 }
 
 /** The <foliate-view> element. */
@@ -53,6 +66,9 @@ export interface FoliateView extends HTMLElement {
   getCFI(index: number, range: Range): string;
   getSectionFractions(): number[];
   deselect(): void;
+  addAnnotation(a: Annotation): Promise<unknown>;
+  deleteAnnotation(a: Annotation): Promise<unknown>;
+  resolveCFI(cfi: string): Resolved;
 }
 
 interface FoliateModule {

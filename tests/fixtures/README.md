@@ -7,3 +7,6 @@ Small books used by the end-to-end tests (`apps/web/e2e`, `apps/desktop/e2e`).
 - `scripted.epub`: the same book titled "Scripted Book", with a `<script>` in
   chapter 1 that tries to change the app's window. The app must block it.
 - `systems.pdf`: a 3-page A5 PDF titled "Thinking Test PDF".
+- `maps-book-revised.epub`: a "second edition" of `maps-book.epub` with an extra
+  paragraph at the start of each chapter (`make_epub.py --revised`), so stored
+  highlight positions go stale and the app must find the quotes again.

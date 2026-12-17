@@ -1,15 +1,17 @@
+import { HIGHLIGHT_COLORS, type HighlightColor } from "@appreader/core";
 import { useLayoutEffect, useRef, useState } from "react";
 
-export const HIGHLIGHT_COLORS = ["yellow", "green", "blue", "purple"] as const;
-export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number];
+export { HIGHLIGHT_COLORS, type HighlightColor };
 
 export type SelectionAction = { type: "highlight"; color: HighlightColor } | { type: "ask" } | { type: "search" } | { type: "copy" };
 
 /** Text selected in the book, with its position on screen. */
 export interface BookSelection {
   text: string;
-  /** EPUB CFI of the selected range (used for highlights in milestone 3). */
+  /** EPUB CFI of the selected range (or the reader's equivalent for PDFs). */
   cfi: string;
+  /** The selected range, inside the book's frame. */
+  range: Range;
   /** Section index within the book. */
   index: number;
   /** Bounding box of the selection, in window coordinates. */
