@@ -1,8 +1,9 @@
 name: Release desktop apps
 
 # Builds installers for Windows, macOS and Linux and attaches them to a
-# draft GitHub release. Runs when you push a version tag (e.g. v0.1.0),
-# or manually from the Actions tab ("Run workflow").
+# GitHub release. Runs when you push a version tag (e.g. v0.1.0), which
+# makes a draft release to review and publish; or manually from the Actions
+# tab ("Run workflow"), which publishes a pre-release called dev-<run number>.
 # Windows and macOS runners use more of the free minutes, so this does not
 # run on every push.
 on:
@@ -58,8 +59,10 @@ jobs:
           projectPath: apps/desktop
           tauriScript: pnpm tauri
           args: ${{ matrix.args }}
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__-dev' }}
-          releaseName: AppReader ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__ (dev build)' }}
-          releaseBody: Download the installer for your system below.
-          releaseDraft: true
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
+          releaseName: ${{ github.ref_type == 'tag' && format('AppReader {0}', github.ref_name) || format('AppReader dev build {0}', github.run_number) }}
+          releaseBody: |
+            Download the installer for your system from Assets below.
+            Built from ${{ github.ref_name }} at ${{ github.sha }}.
+          releaseDraft: ${{ github.ref_type == 'tag' }}
           prerelease: ${{ github.ref_type != 'tag' }}
