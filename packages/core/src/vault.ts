@@ -215,6 +215,11 @@ export class Vault {
     return this.highlightStore.update(h, patch);
   }
 
+  /** Adds (or removes) a [[link]] to another note under the highlight's "## Related". */
+  linkFromHighlight(h: Highlight, target: string, present: boolean, reason?: string): Promise<Highlight> {
+    return this.highlightStore.setLink(h, target, present, reason);
+  }
+
   /** Deletes a highlight's note and its embed in the book note. */
   deleteHighlight(doc: Document, h: Highlight): Promise<void> {
     return this.highlightStore.remove(h, doc.notePath);

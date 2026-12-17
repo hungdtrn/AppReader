@@ -55,7 +55,7 @@ export interface FoliateView extends HTMLElement {
   isFixedLayout: boolean;
   lastLocation: RelocateDetail | null;
   open(book: File | Blob | string | FoliateBook): Promise<void>;
-  init(options: { lastLocation?: string | null; showTextStart?: boolean }): Promise<void>;
+  init(options: { lastLocation?: string | number | null; showTextStart?: boolean }): Promise<void>;
   close(): void;
   goTo(target: string | number): Promise<unknown>;
   goToFraction(fraction: number): Promise<void>;

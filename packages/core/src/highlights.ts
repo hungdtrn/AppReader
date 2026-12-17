@@ -4,6 +4,7 @@
 
 import { normalizeText } from "./anchor";
 import { parseMarkdown, stringifyMarkdown, updateFrontmatter } from "./frontmatter";
+import { relatedLinks, setRelatedLink } from "./links";
 import type { VaultFS } from "./fs";
 import { newId } from "./ids";
 import { basename, extname, joinPath, safeFileName, stripExtension } from "./paths";
@@ -34,6 +35,8 @@ export interface Highlight {
   comment: string;
   /** Vault-relative path of the note. */
   notePath: string;
+  /** Notes linked under "## Related" (link names, as in [[name]]). */
+  related: string[];
 }
 
 export interface NewHighlight {
@@ -104,6 +107,7 @@ export function toHighlight(data: HighlightNoteData, body: string, notePath: str
     created: typeof data.created === "string" ? data.created : data.created instanceof Date ? data.created.toISOString() : "",
     comment: splitHighlightBody(body).comment,
     notePath,
+    related: relatedLinks(body).map((l) => l.target),
   };
 }
 
@@ -152,6 +156,7 @@ export class HighlightStore {
       created,
       comment: (input.comment ?? "").trim(),
       notePath,
+      related: [],
     };
     const data = {
       id: h.id,
@@ -191,6 +196,16 @@ export class HighlightStore {
     }
     await this.fs.writeText(h.notePath, text);
     return { ...h, ...patch, comment: patch.comment !== undefined ? patch.comment.trim() : h.comment };
+  }
+
+  /** Links a note under the highlight's "## Related" (present) or removes the link. */
+  setLink(h: Highlight, target: string, present: boolean, reason?: string): Promise<Highlight> {
+    return this.withFile(h.notePath, async () => {
+      const text = await this.fs.readText(h.notePath);
+      const next = setRelatedLink(text, target, present, reason);
+      if (next !== text) await this.fs.writeText(h.notePath, next);
+      return { ...h, related: relatedLinks(parseMarkdown(next).body).map((l) => l.target) };
+    });
   }
 
   async remove(h: Highlight, bookNotePath: string): Promise<void> {

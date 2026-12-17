@@ -63,17 +63,17 @@ async function backToLibrary() {
   await page.locator(".library").waitFor();
 }
 
-/** Select the first `chars` characters of the chapter 3 paragraph in the book frame. */
-async function selectInBook(chars) {
+/** Select the first `chars` characters of a chapter 3 paragraph in the book frame. */
+async function selectInBook(chars, startsWith = "Bản đồ không phải") {
   const frame = bookFrame();
-  const box = await frame.evaluate((n) => {
-    const p = [...document.querySelectorAll("p")].find((el) => el.textContent.startsWith("Bản đồ không phải"));
+  const box = await frame.evaluate(([n, start]) => {
+    const p = [...document.querySelectorAll("p")].find((el) => el.textContent.startsWith(start));
     const r = document.createRange();
     r.setStart(p.firstChild, 0);
     r.setEnd(p.firstChild, n);
     const rect = r.getClientRects()[0];
     return { x: rect.left, y: rect.top + rect.height / 2, w: rect.width };
-  }, chars);
+  }, [chars, startsWith]);
   const frameBox = await (await frame.frameElement()).boundingBox();
   const y = frameBox.y + box.y;
   await page.mouse.move(frameBox.x + box.x + 1, y);
@@ -440,7 +440,9 @@ describe("web app", { timeout: 180000 }, () => {
     const results = await search("ban do lanh tho");
     assert.ok((await results.count()) > 0, "no results");
     const titles = await resultTitles();
-    assert.match(titles[0], /^Maps and Territories · Chương 3/);
+    // (Scripted Book has the same text, so either may rank first.)
+    assert.match(titles[0], /^(Maps and Territories|Scripted Book) · Chương 3/);
+    assert.ok(titles.some((t) => t.startsWith("Maps and Territories · Chương 3")), `titles: ${titles}`);
     assert.match(await results.first().locator("mark").first().textContent(), /^(bản|đồ|lãnh|thổ)$/i);
   });
 
@@ -450,8 +452,8 @@ describe("web app", { timeout: 180000 }, () => {
     await page.waitForTimeout(800);
     assert.match(await page.locator(".reader-title").textContent(), /Chapter 1/);
     await page.keyboard.press("Control+k");
-    const results = await search("ban do lanh tho");
-    await results.first().click();
+    await search("ban do lanh tho");
+    await page.locator(".companion .result", { hasText: "Maps and Territories · Chương 3" }).first().click();
     await page.waitForFunction(() => /Chương 3/.test(document.querySelector(".reader-title").textContent), null, { timeout: 8000 });
     await page.getByRole("button", { name: "← Back to where I was" }).click();
     await page.waitForFunction(() => /Chapter 1/.test(document.querySelector(".reader-title").textContent), null, { timeout: 8000 });
@@ -516,6 +518,141 @@ describe("web app", { timeout: 180000 }, () => {
     assert.ok(results);
     await page.keyboard.press("Control+Backslash");
     await page.locator(".companion").waitFor({ state: "detached" });
+    await backToLibrary();
+  });
+
+  // ── Related list (milestone 5) ────────────────────────────────────────
+
+  const NOTES = {
+    "Map and territory": "Bản đồ không phải là lãnh thổ: a map is a model, never the territory itself.",
+    "Cooking": "Boil the pasta for ten minutes, then drain it.",
+  };
+  for (let i = 1; i <= 7; i++) NOTES[`Map thought ${i}`] = `Thought ${i}: every lãnh thổ is bigger than it looks.`;
+
+  async function writeNotes(notes) {
+    await page.evaluate(async (all) => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("notes", { create: true });
+      for (const [name, text] of Object.entries(all)) {
+        const w = await (await dir.getFileHandle(`${name}.md`, { create: true })).createWritable();
+        await w.write(`# ${name}\n\n${text}\n`);
+        await w.close();
+      }
+    }, notes);
+  }
+
+  const relatedTitles = () => page.locator(".related-item .result-title").allTextContents();
+  const linkedTitles = () => page.locator(".related-item.linked .result-title").allTextContents();
+  async function relatedOf(quoteStart) {
+    const notes = await highlightNotes();
+    return notes.find((n) => n.fm.quote?.replace(/^"/, "").startsWith(quoteStart));
+  }
+  const relatedSection = (text) => (text.match(/\n## Related\n\n([\s\S]*?)(\n## |\s*$)/)?.[1] ?? "").trim();
+
+  step("W22 highlighting opens the Related list beside the book, with related notes", async () => {
+    await writeNotes(NOTES);
+    await openBook("Maps and Territories");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await indexReady();
+    assert.equal(await page.locator(".companion").count(), 0, "panel starts closed");
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.locator(".toc li button", { hasText: "Chương 3" }).click();
+    await page.waitForTimeout(800);
+    await selectInBook(30);
+    await page.keyboard.press("h");
+    await page.locator(".companion .related").waitFor({ timeout: 5000 });
+    assert.match(await page.locator(".related-quote").textContent(), /Bản đồ không phải là lãnh thổ/);
+    await page.waitForFunction(() => document.querySelectorAll(".related-item").length === 5, null, { timeout: 15000 });
+    const titles = await relatedTitles();
+    assert.ok(titles.includes("Map and territory"), `titles: ${titles}`);
+    assert.ok(!titles.includes("Cooking"));
+    assert.ok(!titles.some((t) => t.startsWith("2026") || t.startsWith(new Date().getFullYear())), "not the highlight itself");
+  });
+
+  step("W23 clicking a related note links it in the highlight note; clicking again unlinks", async () => {
+    await page.locator(".related-item", { hasText: "Map and territory" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".related-item.linked")].some((e) => e.textContent.includes("Map and territory")));
+    let note = await relatedOf("Bản đồ không phải");
+    assert.equal(relatedSection(note.text), "- [[Map and territory]]");
+    assert.equal((await linkedTitles())[0], "Map and territory");
+    assert.equal((await relatedTitles())[0], "Map and territory", "linked notes are pinned first");
+
+    await page.locator(".related-item.linked", { hasText: "Map and territory" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".related-item.linked").length === 0);
+    note = await relatedOf("Bản đồ không phải");
+    assert.doesNotMatch(note.text, /## Related/);
+
+    await page.locator(".related-item", { hasText: "Map and territory" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".related-item.linked").length === 1);
+  });
+
+  step("W24 Load more shows more related notes", async () => {
+    const before = await page.locator(".related-item").count();
+    await page.locator(".related").getByRole("button", { name: "Load more" }).click();
+    await page.waitForFunction((n) => document.querySelectorAll(".related-item").length > n, before);
+  });
+
+  step("W25 finding a note by name links one the list didn't suggest", async () => {
+    await page.getByLabel("Find a note to link").fill("pasta");
+    await page.waitForFunction(() => document.querySelector(".related-item .result-title")?.textContent === "Cooking", null, { timeout: 10000 });
+    await page.locator(".related-item", { hasText: "Cooking" }).click();
+    await page.waitForFunction(() => document.querySelector(".related-item.linked .result-title")?.textContent === "Cooking");
+    const note = await relatedOf("Bản đồ không phải");
+    assert.equal(relatedSection(note.text), "- [[Map and territory]]\n- [[Cooking]]");
+    await page.getByLabel("Find a note to link").fill("");
+    await page.waitForFunction(() => document.querySelectorAll(".related-item.linked").length === 2);
+  });
+
+  step("W26 the list follows the highlight: a new one shows its own; clicking the first brings its links back", async () => {
+    await selectInBook(20, "Khi đọc sách");
+    await page.keyboard.press("h");
+    await page.waitForFunction(() => /Khi đọc sách/.test(document.querySelector(".related-quote")?.textContent ?? ""), null, { timeout: 5000 });
+    await page.waitForTimeout(500);
+    assert.equal((await linkedTitles()).length, 0);
+    await page.keyboard.press("Escape");
+    await clickInBook("Bản đồ không phải");
+    await page.waitForFunction(() => /Bản đồ không phải/.test(document.querySelector(".related-quote")?.textContent ?? ""), null, { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelectorAll(".related-item.linked").length === 2);
+    assert.deepEqual(await linkedTitles(), ["Map and territory", "Cooking"]);
+    await page.keyboard.press("Escape");
+  });
+
+  step("W27 on a narrow window the panel stays closed; the card's Related button opens it", async () => {
+    await page.keyboard.press("Control+Backslash");
+    await page.locator(".companion").waitFor({ state: "detached" });
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.waitForTimeout(600);
+    await selectInBook(20, "Ghi chú tốt");
+    await page.keyboard.press("h");
+    await page.locator(".hl-card").waitFor().catch(() => {});
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator(".companion").count(), 0);
+    await clickInBook("Ghi chú tốt");
+    await page.locator(".hl-card").getByRole("button", { name: /^Related/ }).click();
+    await page.waitForFunction(() => /Ghi chú tốt/.test(document.querySelector(".related-quote")?.textContent ?? ""), null, { timeout: 5000 });
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.keyboard.press("Control+Backslash");
+    await backToLibrary();
+  });
+
+  step("W28 a saved place that no longer exists in the book opens its chapter instead of failing", async () => {
+    const note = await vaultFile("books", "maps-book.md");
+    const position = note.match(/\nposition: "?(epubcfi\([^"\n]*\))"?\n/)?.[1];
+    assert.ok(position, "has a saved position");
+    // Point past the end of the text, as happens when a new edition replaces the file.
+    const broken = position.replace(/:\d+\)$/, ":9999)").replace(/,\/1:\d+,\/1:\d+\)$/, ",/1:9990,/1:9999)");
+    assert.notEqual(broken, position);
+    await page.evaluate(
+      async ([text]) => {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("books");
+        const w = await (await dir.getFileHandle("maps-book.md")).createWritable();
+        await w.write(text);
+        await w.close();
+      },
+      [note.replace(position, broken)],
+    );
+    await openBook("Maps and Territories");
+    assert.equal(await page.locator(".reader-status.error").count(), 0);
+    assert.match(await page.locator(".reader-title").textContent(), /Chương 3|Chapter/);
     await backToLibrary();
   });
 });

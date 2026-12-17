@@ -12,13 +12,15 @@ interface Props {
   onComment: (comment: string) => void;
   onDelete: () => void;
   onClose: () => void;
+  /** Shown when the side panel is closed: opens it on this highlight's Related list. */
+  onShowRelated?: () => void;
 }
 
 const SAVE_DELAY_MS = 700;
 const GAP = 10;
 
 /** Small card next to a highlight: your thoughts, colour, delete. */
-export function HighlightCard({ highlight, rect, justCreated, onColor, onComment, onDelete, onClose }: Props) {
+export function HighlightCard({ highlight, rect, justCreated, onColor, onComment, onDelete, onClose, onShowRelated }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [comment, setComment] = useState(highlight.comment);
@@ -125,6 +127,11 @@ export function HighlightCard({ highlight, rect, justCreated, onColor, onComment
         ) : (
           <>
             <span className="hl-meta">{highlight.chapter ?? ""}</span>
+            {onShowRelated && (
+              <button type="button" className="link" onClick={onShowRelated}>
+                Related{highlight.related.length ? ` (${highlight.related.length} linked)` : ""} →
+              </button>
+            )}
             <button type="button" className="link danger" onClick={remove}>
               {justCreated ? "Undo" : "Delete"}
             </button>

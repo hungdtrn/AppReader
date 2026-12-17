@@ -745,3 +745,52 @@ button.danger { color: #b42318; }
   background: var(--surface);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
+
+/* Related list (milestone 5) */
+.related {
+  border-bottom: 1px solid var(--border);
+  padding: 6px 8px 10px;
+  max-height: 55%;
+  overflow-y: auto;
+  flex: none;
+}
+.related-head { display: flex; flex-direction: column; gap: 2px; padding: 0 6px 6px; }
+.related-head strong { font-size: 13px; }
+.related-quote {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.related-find {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font: inherit;
+  font-size: 13px;
+}
+.related-items { list-style: none; margin: 0; padding: 0; }
+.related-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 8px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.related-item:hover { background: var(--bg); }
+.related-item.linked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.related-item .result-title { flex: 1; }
+.link-state { flex: none; font-size: 12px; color: var(--accent); font-weight: 600; }
+.related-item .snippet { font-size: 12.5px; }

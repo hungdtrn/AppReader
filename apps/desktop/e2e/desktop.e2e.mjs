@@ -377,8 +377,11 @@ describe("desktop app", { timeout: 300000 }, () => {
     await b.keys(["Control", "k"]);
     await (await b.$(".companion")).waitForExist({ timeout: 5000 });
     const titles = await search("ban do lanh tho");
-    assert.match(titles[0], /^Maps and Territories · Chương 3/);
-    await (await b.$$(".companion .result"))[0].click();
+    // (Scripted Book has the same text, so either may rank first.)
+    assert.match(titles[0], /^(Maps and Territories|Scripted Book) · Chương 3/);
+    const i = titles.findIndex((t) => t.startsWith("Maps and Territories · Chương 3"));
+    assert.ok(i >= 0, `titles: ${titles}`);
+    await (await b.$$(".companion .result"))[i].click();
     await waitFor(async () => /Chương 3/.test(await text(".reader-title")), { message: "jumped to Chương 3" });
     await (await b.$("button=← Back to where I was")).click();
     await waitFor(async () => (await text(".reader-title")) === startTitle, { message: "back where I was" });
@@ -409,7 +412,61 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D19 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  // ── Related list (milestone 5) ────────────────────────────────────────
+
+  const relatedTitles = () => texts(".related-item .result-title");
+  const linkedTitles = () => texts(".related-item.linked .result-title");
+  const mapNote = () => highlightNotes().find((n) => n.quote === "Bản đồ không phải là lãnh thổ.");
+  const relatedSection = (t) => (t.match(/\n## Related\n\n([\s\S]*?)(\n## |\s*$)/)?.[1] ?? "").trim();
+
+  step("D19 highlighting shows related notes beside the book", async () => {
+    writeFileSync(join(vault, "notes", "Map and territory.md"), "# Map and territory\n\nBản đồ không phải là lãnh thổ: a map is a model, never the territory.\n");
+    writeFileSync(join(vault, "notes", "Cooking.md"), "# Cooking\n\nBoil the pasta for ten minutes.\n");
+    await openBook("Maps and Territories");
+    await b.execute(() => window.dispatchEvent(new Event("focus")));
+    await indexReady();
+    await (await b.$("button=Contents")).click();
+    await (await b.$("//aside[contains(@class,'toc')]//button[starts-with(normalize-space(),'Chương 3')]")).click();
+    await b.pause(800);
+    await dragOver("Bản đồ không phải", 30);
+    await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
+    await b.keys("h");
+    await waitFor(async () => (await texts(".related-quote"))[0]?.includes("Bản đồ không phải"), { message: "Related list", timeout: 10000 });
+    await waitFor(async () => (await relatedTitles()).includes("Map and territory"), { message: "related note", timeout: 15000 });
+    assert.ok(!(await relatedTitles()).includes("Cooking"));
+  });
+
+  step("D20 clicking a related note writes the link into the highlight's note file; clicking again removes it", async () => {
+    await (await b.$('//button[contains(@class,"related-item")][.//span[text()="Map and territory"]]')).click();
+    await waitFor(() => relatedSection(mapNote()?.text ?? "") === "- [[Map and territory]]", { message: "link written" });
+    await waitFor(async () => (await linkedTitles()).join() === "Map and territory", { message: "shown as linked" });
+    await (await b.$('//button[contains(@class,"related-item")][.//span[text()="Map and territory"]]')).click();
+    await waitFor(() => !/## Related/.test(mapNote()?.text ?? "## Related"), { message: "link removed" });
+    await (await b.$('//button[contains(@class,"related-item")][.//span[text()="Map and territory"]]')).click();
+    await waitFor(() => relatedSection(mapNote()?.text ?? "") === "- [[Map and territory]]", { message: "linked again" });
+  });
+
+  step("D21 finding a note by name links it too, and the links come back after a restart", async () => {
+    const find = await b.$('input[aria-label="Find a note to link"]');
+    await find.setValue("pasta");
+    await waitFor(async () => (await relatedTitles())[0] === "Cooking", { message: "found Cooking", timeout: 10000 });
+    await (await b.$('//button[contains(@class,"related-item")][.//span[text()="Cooking"]]')).click();
+    await waitFor(() => relatedSection(mapNote()?.text ?? "") === "- [[Map and territory]]\n- [[Cooking]]", { message: "second link" });
+
+    await b.deleteSession();
+    b = await h.launch();
+    await waitFor(async () => (await texts(".reader-title")).length === 1 || (await texts(".library")).length === 1, { message: "app back", timeout: 30000 });
+    if ((await texts(".reader-title")).length === 0) await openBook("Maps and Territories");
+    await waitFor(async () => (await drawnIds()).includes(mapNote().id), { message: "highlight drawn", timeout: 20000 });
+    await clickOn("Bản đồ không phải");
+    await waitFor(async () => (await texts(".hl-card")).length === 1, { message: "card" });
+    if ((await texts(".related-quote")).length === 0) await (await b.$(".hl-card").$("button*=Related")).click();
+    await waitFor(async () => (await linkedTitles()).join() === "Map and territory,Cooking", { message: "links back", timeout: 15000 });
+    await b.keys(["Escape"]);
+    await backToLibrary();
+  });
+
+  step("D22 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

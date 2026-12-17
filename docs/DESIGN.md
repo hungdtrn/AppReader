@@ -229,7 +229,7 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 2. Reader: EPUB + PDF via foliate-js, remember your place, selection toolbar. ✅
 3. Highlights: highlight → Markdown note, shown again on reopen, found again from the quote. ✅
 4. Index and search: chunking, keyword + meaning search (on-device model), search panel. ✅
-5. Related list: shown after each highlight, click to link, Load more, search to link.
+5. Related list: shown after each highlight, click to link, Load more, search to link. ✅
 6. Ask/Search box: chat with citations, scope, saving to a note.
 
 ## Prior art

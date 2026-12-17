@@ -1,6 +1,7 @@
-import { foldTerm, type IndexStatus, type SearchHit } from "@appreader/core";
+import { foldTerm, type Highlight, type IndexStatus, type SearchHit } from "@appreader/core";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { ModelProgress, SearchService } from "../search/search-service";
+import { RelatedList } from "./RelatedList";
 
 const lastSearch: { query: string; scope: "book" | "all" } = { query: "", scope: "all" };
 
@@ -18,10 +19,12 @@ interface Props {
   documentId: string;
   onOpen: (hit: SearchHit) => void;
   onClose: () => void;
+  /** The highlight you're on, for the Related list. */
+  related?: { highlight: Highlight; onLink: (target: string, present: boolean) => Promise<void> } | null;
 }
 
 /** A window of the text around the first query word, with matches marked. */
-function Snippet({ text, query }: { text: string; query: string }) {
+export function Snippet({ text, query }: { text: string; query: string }) {
   const words = query
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length > 1)
@@ -85,9 +88,18 @@ function StatusLine({ status, model }: { status: IndexStatus; model: ModelProgre
   return null;
 }
 
-const KIND_LABEL = { book: "Book", highlight: "Highlight", note: "Note" } as const;
+/** A chunk's text without its title repeated at the start (notes start with their title and heading). */
+export function chunkBody(c: { title: string; section?: string; text: string }): string {
+  let t = c.text.trimStart();
+  for (const lead of [c.title, c.section]) {
+    while (lead && t.startsWith(lead) && t.length > lead.length) t = t.slice(lead.length).trimStart();
+  }
+  return t;
+}
 
-export const CompanionPanel = forwardRef<CompanionHandle, Props>(function CompanionPanel({ service, documentId, onOpen, onClose }, ref) {
+export const KIND_LABEL = { book: "Book", highlight: "Highlight", note: "Note" } as const;
+
+export const CompanionPanel = forwardRef<CompanionHandle, Props>(function CompanionPanel({ service, documentId, onOpen, onClose, related }, ref) {
   const input = useRef<HTMLInputElement>(null);
   // The last search carries over when a result opens another book.
   const [query, setQueryState] = useState(lastSearch.query);
@@ -155,11 +167,12 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
   return (
     <aside className="companion" aria-label="Search and ask">
       <div className="companion-head">
-        <strong>Search</strong>
+        <strong>{related ? "Related & search" : "Search"}</strong>
         <button type="button" className="link" onClick={onClose} aria-label="Close panel" title="Close (Ctrl+\)">
           ✕
         </button>
       </div>
+      {related && <RelatedList key={related.highlight.id} service={service} highlight={related.highlight} onLink={related.onLink} />}
       <form
         className="companion-box"
         onSubmit={(e) => {
@@ -214,7 +227,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
                       {c.section && c.section !== c.title ? ` · ${c.section}` : ""}
                     </span>
                   </span>
-                  {expanded ? <span className="snippet full">{c.text}</span> : <Snippet text={c.text} query={searched} />}
+                  {expanded ? <span className="snippet full">{chunkBody(c)}</span> : <Snippet text={chunkBody(c)} query={searched} />}
                   {expanded && c.notePath && <span className="result-path">{c.notePath}</span>}
                 </button>
               </li>

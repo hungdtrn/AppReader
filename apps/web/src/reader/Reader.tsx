@@ -25,6 +25,8 @@ const FONT_KEY = "appreader.fontScale";
 const ZOOM_KEY = "appreader.pdfZoom";
 const QUICK_KEY = "appreader.quickHighlight";
 const PANEL_KEY = "appreader.panelOpen";
+/** Wide enough to open the side panel next to the book without crowding it. */
+const WIDE_SCREEN = 1000;
 
 /** Goes to a stored location: a CFI, or "page:N" for a PDF page. */
 function goToLocation(view: FoliateView, location: string) {
@@ -84,6 +86,9 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   const [quick, setQuick] = useState(() => localStorage.getItem(QUICK_KEY) === "1");
   const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) === "1");
   const [backTo, setBackTo] = useState<string | null>(null);
+  // The highlight the Related list is for: the last one made or clicked.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const newHighlight = useRef(false);
   const panelRef = useRef<CompanionHandle>(null);
   const pendingSearch = useRef<string | null>(null);
 
@@ -184,6 +189,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         const chapter = viewRef.current?.lastLocation?.tocItem?.label;
         const h = await vault.createHighlight(docRef.current, { quote: sel.text, prefix, suffix, location: sel.cfi, color, chapter });
         setHighlights([...highlightsRef.current, h]);
+        newHighlight.current = true;
+        setFocusedId(h.id);
         draw(h);
         void search.indexer.noteChanged(h.notePath);
         return h;
@@ -214,6 +221,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         if (!current) return;
         await vault.deleteHighlight(docRef.current, current);
         setHighlights(highlightsRef.current.filter((x) => x.id !== id));
+        setFocusedId((f) => (f === id ? null : f));
         undraw(current);
         void search.indexer.noteChanged(current.notePath);
       }).catch((e) => {
@@ -221,6 +229,21 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         setToast("Couldn’t delete the highlight note");
       }),
     [queue, search, setHighlights, undraw, vault],
+  );
+
+  const linkHighlight = useCallback(
+    (id: string, target: string, present: boolean) =>
+      queue(async () => {
+        const current = highlightsRef.current.find((x) => x.id === id);
+        if (!current) return;
+        const next = await vault.linkFromHighlight(current, target, present);
+        setHighlights(highlightsRef.current.map((x) => (x.id === id ? next : x)));
+        void search.indexer.noteChanged(next.notePath);
+      }).catch((e) => {
+        console.error(e);
+        setToast("Couldn’t save the link");
+      }),
+    [queue, search, setHighlights, vault],
   );
 
   const showToast = useCallback((text: string) => setToast(text), []);
@@ -253,6 +276,18 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
     setPanelOpen(open);
     localStorage.setItem(PANEL_KEY, open ? "1" : "0");
   }, []);
+
+  // Clicking a highlight makes it the one the Related list is for.
+  useEffect(() => {
+    if (card) setFocusedId(card.id);
+  }, [card]);
+
+  // After a new highlight, open the panel on its Related list when there is room for it.
+  useEffect(() => {
+    if (!focusedId || !newHighlight.current) return;
+    newHighlight.current = false;
+    if (window.innerWidth >= WIDE_SCREEN) showPanel(true);
+  }, [focusedId, showPanel]);
 
   const searchFor = useCallback(
     (q: string) => {
@@ -543,7 +578,19 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
       }
       setToc(view.book.toc ?? []);
       const start = startAt && !startAt.startsWith("page:") ? startAt : doc.position;
-      await view.init({ lastLocation: start ?? null, showTextStart: !start });
+      try {
+        await view.init({ lastLocation: start ?? null, showTextStart: !start });
+      } catch (e) {
+        // The saved place no longer exists (e.g. the book file was replaced by
+        // another edition): open at the start of its chapter instead of failing.
+        if (!start) throw e;
+        console.warn("Saved reading position is no longer valid; opening its chapter instead.", e);
+        let index: number | undefined;
+        try {
+          index = view.resolveCFI(start)?.index;
+        } catch {}
+        await view.init({ lastLocation: typeof index === "number" ? index : null, showTextStart: typeof index !== "number" });
+      }
       if (startAt?.startsWith("page:")) await goToLocation(view, startAt);
       if (!cancelled) setStatus("ready");
     })().catch((e) => {
@@ -603,6 +650,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
 
   const fraction = location && Number.isFinite(location.fraction) ? location.fraction : doc.progress;
   const chapter = location?.tocItem?.label;
+
+  const focused = focusedId ? (highlights.find((x) => x.id === focusedId) ?? null) : null;
 
   return (
     <div className={`reader${panelOpen ? " with-panel" : ""}`}>
@@ -737,7 +786,14 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
       )}
 
       {panelOpen && (
-        <CompanionPanel ref={panelRef} service={search} documentId={doc.id} onOpen={openHit} onClose={() => showPanel(false)} />
+        <CompanionPanel
+          ref={panelRef}
+          service={search}
+          documentId={doc.id}
+          onOpen={openHit}
+          onClose={() => showPanel(false)}
+          related={focused ? { highlight: focused, onLink: (target, present) => linkHighlight(focused.id, target, present) } : null}
+        />
       )}
       {backTo && (
         <button
@@ -769,6 +825,15 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
                 void deleteHighlight(h.id);
               }}
               onClose={() => setCard(null)}
+              onShowRelated={
+                panelOpen
+                  ? undefined
+                  : () => {
+                      setFocusedId(h.id);
+                      setCard(null);
+                      showPanel(true);
+                    }
+              }
             />
           ) : null;
         })()}

@@ -2,8 +2,10 @@
 // books and notes, drops deleted ones, then fills in embeddings in the
 // background. The index is saved per device (IndexStore), never in the vault.
 
-import { type Block, chunkNote, packBlocks } from "./chunk";
+import { type Block, type Chunk, chunkNote, packBlocks } from "./chunk";
 import type { VaultFS } from "./fs";
+import type { Highlight } from "./highlights";
+import { linkName } from "./links";
 import { joinPath } from "./paths";
 import { type Embedder, type IndexSnapshot, type SearchHit, SearchIndex, type SearchOptions } from "./search";
 import { VAULT_DIRS, type Document, type Vault } from "./vault";
@@ -221,5 +223,28 @@ export class Indexer {
       vector = (await this.embedder.embed([query], "query").catch(() => []))[0] ?? null;
     }
     return this.index.search(query, vector, options, this.embedder?.minSimilarity);
+  }
+
+  /**
+   * Notes and highlights related to a highlight, best first, one result per
+   * note, leaving out the highlight itself. Used for the Related list.
+   */
+  related(h: Pick<Highlight, "quote" | "comment" | "notePath">, options: { limit?: number; offset?: number; query?: string } = {}) {
+    const query = options.query?.trim() || [h.quote, h.comment].filter(Boolean).join("\n");
+    return this.search(query, {
+      kinds: ["highlight", "note"],
+      excludeSources: [h.notePath],
+      onePerSource: true,
+      limit: options.limit ?? 5,
+      offset: options.offset ?? 0,
+    });
+  }
+
+  /** The indexed note (first chunk) that a [[link name]] points to, if any. */
+  noteByLinkName(name: string): Chunk | undefined {
+    for (const id of this.index.sourceIds()) {
+      if (id.endsWith(".md") && linkName(id) === name) return this.index.chunksOf(id)[0];
+    }
+    return undefined;
   }
 }

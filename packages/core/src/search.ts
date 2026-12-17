@@ -17,6 +17,8 @@ export interface Embedder {
 }
 
 export interface SearchOptions {
+  /** Keep only the best chunk of each source (one result per note or book). */
+  onePerSource?: boolean;
   /** Only these kinds. */
   kinds?: ChunkKind[];
   /** Only chunks of this document. */
@@ -186,7 +188,11 @@ export class SearchIndex {
     };
     add(this.keyword(query, o), "keyword");
     if (vector) add(this.semantic(vector, o, minSimilarity), "meaning");
-    const sorted = [...fused.values()].sort((a, b) => b.score - a.score);
+    let sorted = [...fused.values()].sort((a, b) => b.score - a.score);
+    if (o.onePerSource) {
+      const seen = new Set<string>();
+      sorted = sorted.filter((h) => !seen.has(h.chunk.sourceId) && !!seen.add(h.chunk.sourceId));
+    }
     const offset = o.offset ?? 0;
     return sorted.slice(offset, offset + (o.limit ?? 20));
   }

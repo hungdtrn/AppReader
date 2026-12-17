@@ -10,3 +10,4 @@ export * from "./chunk";
 export * from "./search";
 export * from "./indexer";
 export * from "./hash-embedder";
+export * from "./links";
