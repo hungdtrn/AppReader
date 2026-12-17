@@ -1,10 +1,12 @@
-import type { DirEntry, VaultFS } from "./fs";
+import type { DirEntry, FileStat, VaultFS } from "./fs";
 import { basename, dirname, normalizePath } from "./paths";
 
 /** In-memory VaultFS, for tests and demos. */
 export class MemoryFS implements VaultFS {
   private files = new Map<string, Uint8Array>();
   private dirs = new Set<string>([""]);
+  private mtimes = new Map<string, number>();
+  private clock = 1;
 
   constructor(readonly name = "memory") {}
 
@@ -26,6 +28,7 @@ export class MemoryFS implements VaultFS {
     const p = normalizePath(path);
     if (!this.dirs.has(dirname(p))) throw new Error(`Directory not found: ${dirname(p)}`);
     this.files.set(p, data.slice());
+    this.mtimes.set(p, this.clock++);
   }
 
   async list(dir: string): Promise<DirEntry[]> {
@@ -49,6 +52,13 @@ export class MemoryFS implements VaultFS {
       this.dirs.add(p);
       p = dirname(p);
     }
+  }
+
+  async stat(path: string): Promise<FileStat> {
+    const p = normalizePath(path);
+    const data = this.files.get(p);
+    if (!data) throw new Error(`File not found: ${path}`);
+    return { size: data.length, mtime: this.mtimes.get(p) ?? 0 };
   }
 
   async remove(path: string): Promise<void> {

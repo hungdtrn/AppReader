@@ -88,13 +88,27 @@ export class Vault {
     return next;
   }
 
+  /** Stable id of this vault (from .appreader/vault.json), used to keep per-device data such as the search index. */
+  id = "";
+
   /** Opens a folder as a vault, creating the vault layout if it is missing. */
   static async open(fs: VaultFS): Promise<Vault> {
     for (const dir of Object.values(VAULT_DIRS)) await fs.mkdir(dir);
-    if (!(await fs.exists(VAULT_MARKER))) {
-      await fs.writeText(VAULT_MARKER, `${JSON.stringify({ version: 1, created: today() }, null, 2)}\n`);
+    let info: Record<string, unknown> = {};
+    if (await fs.exists(VAULT_MARKER)) {
+      try {
+        info = JSON.parse(await fs.readText(VAULT_MARKER));
+      } catch {
+        info = {};
+      }
     }
-    return new Vault(fs);
+    if (typeof info.id !== "string" || !info.id) {
+      info = { version: 1, created: today(), ...info, id: newId("v") };
+      await fs.writeText(VAULT_MARKER, `${JSON.stringify(info, null, 2)}\n`);
+    }
+    const vault = new Vault(fs);
+    vault.id = info.id as string;
+    return vault;
   }
 
   get name(): string {

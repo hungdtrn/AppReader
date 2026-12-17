@@ -10,6 +10,13 @@ export interface DirEntry {
   kind: "file" | "directory";
 }
 
+/** Size and last-modified time of a file, used to tell whether it changed. */
+export interface FileStat {
+  size: number;
+  /** Milliseconds since the epoch (0 if unknown). */
+  mtime: number;
+}
+
 export interface VaultFS {
   /** Human-readable name of the vault (folder name). */
   readonly name: string;
@@ -23,4 +30,5 @@ export interface VaultFS {
   /** Creates a directory and any missing parents. No error if it exists. */
   mkdir(path: string): Promise<void>;
   remove(path: string): Promise<void>;
+  stat(path: string): Promise<FileStat>;
 }

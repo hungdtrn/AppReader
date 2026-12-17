@@ -126,6 +126,12 @@ before(async () => {
   });
   browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  // A small built-in embedder instead of downloading the real model.
+  await ctx.addInitScript(() => {
+    try {
+      localStorage.setItem("appreader.embedder", "hash");
+    } catch {} // book frames have no storage
+  });
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: URL.slice(0, -1) });
   page = await ctx.newPage();
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
@@ -385,6 +391,121 @@ describe("web app", { timeout: 180000 }, () => {
     await backToLibrary();
     await openBook("Thinking Test PDF");
     await page.waitForFunction((id) => (document.querySelector(".book-view").dataset.drawn ?? "").includes(id), note.fm.id);
+    await backToLibrary();
+  });
+
+  // ── Search (milestone 4) ──────────────────────────────────────────────
+
+  /** Types a search into the panel and waits for results. */
+  async function search(q) {
+    const box = page.getByLabel("Search your books and notes");
+    await box.fill(q);
+    await page.waitForFunction(
+      (query) => document.querySelector(".companion .results")?.dataset.query === query,
+      q,
+      { timeout: 15000 },
+    );
+    return page.locator(".companion .result");
+  }
+  const resultTitles = () => page.locator(".companion .result .result-title").allTextContents();
+
+  /** Waits until the index has every book and note and nothing left to embed. */
+  async function indexReady() {
+    await page.waitForFunction(
+      () => {
+        const s = window.__appreaderSearch?.indexer.status;
+        return s && s.state === "idle" && s.chunks > 0 && s.embedded === s.chunks;
+      },
+      null,
+      { timeout: 30000 },
+    );
+  }
+
+  step("W15 search panel: Ctrl+K opens it, and search ignores accents", async () => {
+    await openBook("Maps and Territories");
+    await indexReady();
+    await page.keyboard.press("Control+k");
+    await page.locator(".companion").waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search your books and notes");
+    const results = await search("ban do lanh tho");
+    assert.ok((await results.count()) > 0, "no results");
+    const titles = await resultTitles();
+    assert.match(titles[0], /^Maps and Territories · Chương 3/);
+    assert.match(await results.first().locator("mark").first().textContent(), /^(bản|đồ|lãnh|thổ)$/i);
+  });
+
+  step("W16 a result in this book jumps there, and Back returns to where you were", async () => {
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.locator(".toc li button", { hasText: "Chapter 1" }).click();
+    await page.waitForTimeout(800);
+    assert.match(await page.locator(".reader-title").textContent(), /Chapter 1/);
+    await page.keyboard.press("Control+k");
+    const results = await search("ban do lanh tho");
+    await results.first().click();
+    await page.waitForFunction(() => /Chương 3/.test(document.querySelector(".reader-title").textContent), null, { timeout: 8000 });
+    await page.getByRole("button", { name: "← Back to where I was" }).click();
+    await page.waitForFunction(() => /Chapter 1/.test(document.querySelector(".reader-title").textContent), null, { timeout: 8000 });
+    assert.equal(await page.getByRole("button", { name: "← Back to where I was" }).count(), 0);
+  });
+
+  step("W17 highlights are searchable, and the This book scope narrows results", async () => {
+    let results = await search("Systems thinking");
+    const kinds = await page.locator(".companion .result .kind").allTextContents();
+    assert.ok(kinds.includes("Highlight"), `kinds: ${kinds}`);
+    assert.ok((await resultTitles()).some((t) => t.startsWith("Thinking Test PDF")));
+    await page.getByRole("button", { name: "This book" }).click();
+    results = await search("Systems thinking map");
+    const titles = await resultTitles();
+    assert.ok(titles.length > 0, "no results in this book");
+    assert.ok(titles.every((t) => t.startsWith("Maps and Territories")), `titles: ${titles}`);
+    await page.getByRole("button", { name: "Everywhere" }).click();
+  });
+
+  step("W18 Load more shows the next results", async () => {
+    const results = await search("feedback loops");
+    assert.equal(await results.count(), 10);
+    await page.getByRole("button", { name: "Load more" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".companion .result").length > 10);
+  });
+
+  step("W19 a result from another book opens that book, and the search is kept", async () => {
+    await page.locator(".companion .result", { hasText: "Thinking Test PDF" }).first().click();
+    await page.waitForFunction(() => document.querySelector(".reader-title")?.textContent.includes("Thinking Test PDF"), null, { timeout: 15000 });
+    await page.locator(".reader-status").waitFor({ state: "detached", timeout: 20000 });
+    assert.equal(await page.getByLabel("Search your books and notes").inputValue(), "feedback loops");
+    await backToLibrary();
+  });
+
+  step("W20 the selection toolbar's Search looks up the selected text", async () => {
+    await openBook("Maps and Territories");
+    await page.getByRole("button", { name: "Contents" }).click();
+    await page.locator(".toc li button", { hasText: "Chương 3" }).click();
+    await page.waitForTimeout(800);
+    await selectInBook(6);
+    await page.locator(".sel-toolbar button", { hasText: "Search" }).click();
+    assert.equal(await page.getByLabel("Search your books and notes").inputValue(), "Bản đồ");
+    await page.waitForFunction(() => document.querySelectorAll(".companion .result").length > 0, null, { timeout: 10000 });
+  });
+
+  step("W21 a note written outside the app is found after the window gets focus", async () => {
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("notes", { create: true });
+      const w = await (await dir.getFileHandle("Cartography idea.md", { create: true })).createWritable();
+      await w.write("# Cartography idea\n\nEvery atlas leaves something out: zebrafish migrations.\n");
+      await w.close();
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await indexReady();
+    const results = await search("zebrafish");
+    await page.waitForFunction(() => [...document.querySelectorAll(".companion .result-title")].some((e) => e.textContent.startsWith("Cartography idea")), null, { timeout: 15000 });
+    const note = page.locator(".companion .result", { hasText: "Cartography idea" });
+    assert.equal(await note.locator(".kind").textContent(), "Note");
+    await note.click();
+    assert.match(await note.locator(".result-path").textContent(), /notes\/Cartography idea\.md/);
+    assert.ok(results);
+    await page.keyboard.press("Control+Backslash");
+    await page.locator(".companion").waitFor({ state: "detached" });
     await backToLibrary();
   });
 });

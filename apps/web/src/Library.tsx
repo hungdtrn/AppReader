@@ -6,11 +6,13 @@ interface Props {
   vault: Vault;
   onSwitchVault: () => void;
   onOpenDocument: (doc: Document) => void;
+  /** Called after the library changed (books added or found), so search can index them. */
+  onChanged?: () => void;
 }
 
 const ACCEPT = DOCUMENT_FORMATS.map((f) => `.${f}`).join(",");
 
-export function Library({ vault, onSwitchVault, onOpenDocument }: Props) {
+export function Library({ vault, onSwitchVault, onOpenDocument, onChanged }: Props) {
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -25,11 +27,12 @@ export function Library({ vault, onSwitchVault, onOpenDocument }: Props) {
         for (const doc of adopted) await enrichDocument(vault, doc);
         setDocs(await vault.listDocuments());
       }
+      onChanged?.();
     } catch (e) {
       setDocs([]);
       setMessage({ kind: "error", text: `Couldn’t read the vault: ${e instanceof Error ? e.message : e}` });
     }
-  }, [vault]);
+  }, [vault, onChanged]);
 
   useEffect(() => {
     void refresh();

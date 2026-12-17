@@ -1,4 +1,4 @@
-import { type DirEntry, normalizePath, type VaultFS } from "@appreader/core";
+import { type DirEntry, type FileStat, normalizePath, type VaultFS } from "@appreader/core";
 
 /**
  * VaultFS over a browser FileSystemDirectoryHandle. Works for:
@@ -51,6 +51,11 @@ export class BrowserFS implements VaultFS {
 
   async mkdir(path: string): Promise<void> {
     await this.dir(path, true);
+  }
+
+  async stat(path: string): Promise<FileStat> {
+    const file = await this.file(path);
+    return { size: file.size, mtime: file.lastModified };
   }
 
   async remove(path: string): Promise<void> {

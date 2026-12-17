@@ -23,7 +23,7 @@ One TypeScript codebase for web and installed apps.
 | Desktop (main v1 target) | Tauri 2 around the same UI, for Windows, macOS and Linux. Native file access to the vault folder |
 | Mobile | v2: Tauri mobile or Capacitor around the same UI |
 | Reader | foliate-js (MIT), a browser JS library: EPUB/MOBI/FB2/CBZ, plus PDF via pdf.js |
-| Search index | SQLite FTS5 (BM25) + sqlite-vec (vectors) |
+| Search index | MiniSearch (BM25-style keywords) + vectors in memory, saved in IndexedDB; SQLite FTS5 + sqlite-vec if the library outgrows it |
 | Embeddings | Transformers.js (local, also runs in the browser) or an API |
 | LLM | Provider-agnostic (Claude, OpenAI, Ollama, …) |
 | Sync | v1: any folder-sync tool (iCloud, Dropbox, Syncthing, Git). v2: a small sync server, needed for the phone app |
@@ -184,7 +184,7 @@ Outside the reader: highlights with no links yet, for a short review session aft
 
 The `.md` files are the source of truth. The index is a cache that can be deleted and rebuilt.
 
-- **File watcher + content hash:** only changed files are re-indexed.
+- **Change detection:** each book and note is re-indexed only when its size or modified time changes. The app checks on start, when a book is added, after it writes a note, and whenever the window gets focus (which catches edits made in Obsidian).
 - **Parsing:** frontmatter + body into fields (`title`, `quote`, `body`, `discussion`, `tags`) plus extracted `[[links]]`.
 - **Chunking:**
   - Highlight notes are one chunk each.
@@ -192,8 +192,11 @@ The `.md` files are the source of truth. The index is a cache that can be delete
   - Books are split by chapter, then section, then paragraphs packed into about 300–400 tokens with about one sentence of overlap.
   - Each chunk stores its document, section title and location, so a result can jump into the reader.
   - The section path ("Book › Chapter › Section") is prepended before embedding.
-- **BM25:** SQLite FTS5, with weights per field.
-- **Vectors:** sqlite-vec. Records which embedding model produced each vector.
+- **Keywords:** MiniSearch (BM25-style ranking) in TypeScript, with accents folded so "ban do" finds "bản đồ".
+- **Vectors:** kept in memory and searched by cosine similarity, with a minimum similarity per model. The index records which embedding model produced the vectors and re-embeds if it changes.
+- **Model:** multilingual-e5-small (384 dimensions, quantised), run on the device in a Web Worker with Transformers.js. It downloads once (about 120 MB) and is cached. Tests use a small built-in hash embedder instead.
+- **Storage:** the whole index is saved per vault in IndexedDB on each device, never in the vault.
+- **Why not SQLite yet:** the same code then runs in the browser and the desktop app with no native parts, and a library of a few hundred books is small enough to search in memory. FTS5 and sqlite-vec remain the plan if that stops being true.
 - **Hybrid:** reciprocal rank fusion (RRF) over the BM25 and vector results, with optional re-ranking by the AI.
 - **Related notes for a highlight:** the query is the quote plus the words around it, searched against notes only, excluding the note itself. Results are paged for Load more.
 - **Chat retrieval:** search small chunks, then expand each hit to its neighbouring chunks.
@@ -225,7 +228,7 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 1. Skeleton: monorepo, desktop shell, opening a vault, library, CI. ✅
 2. Reader: EPUB + PDF via foliate-js, remember your place, selection toolbar. ✅
 3. Highlights: highlight → Markdown note, shown again on reopen, found again from the quote. ✅
-4. Index: file watcher, chunking, FTS5 + sqlite-vec, hybrid search.
+4. Index and search: chunking, keyword + meaning search (on-device model), search panel. ✅
 5. Related list: shown after each highlight, click to link, Load more, search to link.
 6. Ask/Search box: chat with citations, scope, saving to a note.
 

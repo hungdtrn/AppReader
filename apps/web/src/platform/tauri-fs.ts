@@ -1,4 +1,4 @@
-import { type DirEntry, normalizePath, type VaultFS } from "@appreader/core";
+import { type DirEntry, type FileStat, normalizePath, type VaultFS } from "@appreader/core";
 import * as fs from "@tauri-apps/plugin-fs";
 
 /** VaultFS over the native file system, inside the Tauri desktop app. */
@@ -46,6 +46,11 @@ export class TauriFS implements VaultFS {
 
   mkdir(path: string): Promise<void> {
     return fs.mkdir(this.abs(path), { recursive: true });
+  }
+
+  async stat(path: string): Promise<FileStat> {
+    const info = await fs.stat(this.abs(path));
+    return { size: info.size, mtime: info.mtime ? new Date(info.mtime).getTime() : 0 };
   }
 
   remove(path: string): Promise<void> {

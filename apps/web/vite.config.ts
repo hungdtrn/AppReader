@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { CSP } from "./csp";
@@ -25,9 +28,35 @@ function contentSecurityPolicy(): Plugin {
   };
 }
 
+// The ONNX runtime that runs the search model is shipped with the app (served
+// at /ort/), rather than loaded from a CDN: the CSP allows scripts only from
+// the app itself, and the app should work without third-party servers.
+const ORT_FILES = ["ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"];
+function onnxRuntime(): Plugin {
+  const dist = dirname(createRequire(import.meta.url).resolve("onnxruntime-web"));
+  return {
+    name: "appreader-onnxruntime",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = req.url?.match(/^\/ort\/([^?]+)/)?.[1];
+        if (!name || !ORT_FILES.includes(name)) return next();
+        res.setHeader("Content-Type", name.endsWith(".wasm") ? "application/wasm" : "text/javascript");
+        res.end(readFileSync(join(dist, name)));
+      });
+    },
+    generateBundle(_options, bundle) {
+      // Transformers.js also references the 26 MB "asyncify" runtime, which we
+      // never load (the worker points ONNX Runtime at /ort/), so leave it out.
+      for (const key of Object.keys(bundle)) if (/ort-wasm.*asyncify.*\.wasm$/.test(key)) delete bundle[key];
+      for (const name of ORT_FILES) this.emitFile({ type: "asset", fileName: `ort/${name}`, source: readFileSync(join(dist, name)) });
+    },
+  };
+}
+
 // The same build is served in the browser and inside the Tauri desktop shell.
 export default defineConfig({
-  plugins: [react(), contentSecurityPolicy()],
+  plugins: [react(), contentSecurityPolicy(), onnxRuntime()],
+  worker: { format: "es" },
   clearScreen: false,
   server: { port: 5173, strictPort: true },
   html: { cspNonce: DEV_NONCE },

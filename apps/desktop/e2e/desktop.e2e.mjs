@@ -153,6 +153,12 @@ describe("desktop app", { timeout: 300000 }, () => {
     assert.equal(await text("h1"), "AppReader");
     // Browser-storage option is for the web version only.
     assert.equal(await (await b.$("button=Try it in browser storage")).isExisting(), false);
+    // Search uses a small built-in embedder instead of downloading the real model.
+    await b.execute(() => {
+      localStorage.setItem("appreader.embedder", "hash");
+      location.reload();
+    });
+    await (await b.$("button=Open vault folder…")).waitForExist({ timeout: 20000 });
   });
 
   step("D2 opens an empty folder through the real folder dialog and creates the vault", async () => {
@@ -315,7 +321,7 @@ describe("desktop app", { timeout: 300000 }, () => {
     await waitFor(async () => (await texts(".meta .title")).length === 3, { message: "library after restart", timeout: 20000 });
     await openBook("Maps and Territories");
     await waitFor(async () => (await drawnIds()).includes(note.id), { message: "highlight drawn after restart" });
-    assert.deepEqual(await texts(".reader-tools button"), ["Highlights (1)", "Contents", "A−", "A+"]);
+    assert.deepEqual(await texts(".reader-tools button"), ["Search", "Highlights (1)", "Contents", "A−", "A+"]);
     await backToLibrary();
   });
 
@@ -340,7 +346,66 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D16 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  // ── Search (milestone 4) ──────────────────────────────────────────────
+
+  const indexReady = () =>
+    waitFor(
+      () =>
+        b.execute(() => {
+          const s = window.__appreaderSearch?.indexer.status;
+          return !!s && s.state === "idle" && s.chunks > 0 && s.embedded === s.chunks;
+        }),
+      { message: "index ready", timeout: 30000 },
+    );
+
+  async function search(q) {
+    const box = await b.$('input[aria-label="Search your books and notes"]');
+    await box.waitForExist({ timeout: 10000 });
+    await box.setValue(q);
+    await waitFor(() => b.execute((query) => document.querySelector(".companion .results")?.dataset.query === query, q), {
+      message: `results for ${q}`,
+      timeout: 15000,
+    });
+    return texts(".companion .result .result-title");
+  }
+
+  step("D16 search finds a passage across accents, jumps there, and Back returns", async () => {
+    await openBook("Maps and Territories");
+    await indexReady();
+    assert.match(await text(".reader-title"), /Chapter|Chương/);
+    const startTitle = await text(".reader-title");
+    await b.keys(["Control", "k"]);
+    await (await b.$(".companion")).waitForExist({ timeout: 5000 });
+    const titles = await search("ban do lanh tho");
+    assert.match(titles[0], /^Maps and Territories · Chương 3/);
+    await (await b.$$(".companion .result"))[0].click();
+    await waitFor(async () => /Chương 3/.test(await text(".reader-title")), { message: "jumped to Chương 3" });
+    await (await b.$("button=← Back to where I was")).click();
+    await waitFor(async () => (await text(".reader-title")) === startTitle, { message: "back where I was" });
+  });
+
+  step("D17 a note saved by another app (e.g. Obsidian) is found after the window gets focus", async () => {
+    writeFileSync(join(vault, "notes", "Cartography idea.md"), "# Cartography idea\n\nEvery atlas leaves something out: zebrafish migrations.\n");
+    await b.execute(() => window.dispatchEvent(new Event("focus")));
+    await indexReady();
+    const titles = await search("zebrafish");
+    assert.equal(titles[0], "Cartography idea");
+    const note = (await b.$$(".companion .result"))[0];
+    await note.click();
+    await waitFor(async () => /notes\/Cartography idea\.md/.test((await text(".companion .result-path")) ?? ""), { message: "note expanded" });
+  });
+
+  step("D18 a result from another book opens that book", async () => {
+    const titles = await search("feedback loops");
+    assert.ok(titles.some((t) => t.startsWith("Thinking Test PDF")), `titles: ${titles}`);
+    await (await b.$$('//button[contains(@class,"result")][.//span[starts-with(text(),"Thinking Test PDF")]]'))[0].click();
+    await waitFor(async () => (await text(".reader-title"))?.includes("Thinking Test PDF"), { message: "PDF opened", timeout: 20000 });
+    await b.keys(["Control", "\\"]);
+    await (await b.$(".companion")).waitForExist({ reverse: true, timeout: 5000 });
+    await backToLibrary();
+  });
+
+  step("D19 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

@@ -9,8 +9,9 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 - **Milestone 1 (skeleton):** open a vault folder, add books, see your library. ✅
 - **Milestone 2 (reader):** read EPUB, PDF, MOBI/AZW3, FB2 and CBZ; title, author and cover read from the book; contents, text size, PDF fit; your place is saved in the book note; selection toolbar (Copy works; Ask and Search arrive in milestones 4–6). ✅
 - **Milestone 3 (highlights):** highlight in EPUB and PDF; each highlight is a Markdown note in `notes/`, embedded in the book note; click a highlight to write your thoughts, change its colour or delete it; a Highlights list per book; highlights are found again from their quote when the book file changes; optional quick-highlight. ✅
+- **Milestone 4 (search):** a search panel beside the book (Search button, Ctrl+K, or Search on selected text) finds passages in every book, your highlights and any Markdown note in the vault, by keywords and by meaning; accents don't matter; click a result to jump there, with "Back to where I was"; "This book" scope and Load more. The meaning model (about 120 MB) downloads on first use and runs on your computer. ✅
 
-Reader keys: ← → turn pages, Space/Page Down next, Page Up previous. With text selected: H highlight, 1–4 colour, A ask, S search, Esc cancel.
+Reader keys: ← → turn pages, Space/Page Down next, Page Up previous. With text selected: H highlight, 1–4 colour, A ask, S search, Esc cancel. Ctrl+K search, Ctrl+\\ show or hide the search panel.
 
 ## Tests
 

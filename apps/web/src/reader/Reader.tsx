@@ -1,4 +1,6 @@
-import type { Document, Highlight, HighlightColor, HighlightPatch, Vault } from "@appreader/core";
+import type { Document, Highlight, HighlightColor, HighlightPatch, SearchHit, Vault } from "@appreader/core";
+import type { SearchService } from "../search/search-service";
+import { CompanionPanel, type CompanionHandle } from "./CompanionPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Annotation, createView, type FoliateView, loadFoliate, type RelocateDetail, type TocItem } from "./foliate";
 import { HighlightCard } from "./HighlightCard";
@@ -11,12 +13,24 @@ interface Props {
   doc: Document;
   /** Called with the latest version of the document (progress saved). */
   onClose: (doc: Document) => void;
+  search: SearchService;
+  /** Open at this location instead of where you left off (a CFI, or "page:N" for PDFs). */
+  startAt?: string;
+  /** Opens another book at a location (from a search result). */
+  onOpenDocument: (documentId: string, location?: string) => void;
 }
 
 const SAVE_DELAY_MS = 1500;
 const FONT_KEY = "appreader.fontScale";
 const ZOOM_KEY = "appreader.pdfZoom";
 const QUICK_KEY = "appreader.quickHighlight";
+const PANEL_KEY = "appreader.panelOpen";
+
+/** Goes to a stored location: a CFI, or "page:N" for a PDF page. */
+function goToLocation(view: FoliateView, location: string) {
+  const page = /^page:(\d+)$/.exec(location);
+  return view.goTo(page ? Number(page[1]) : location);
+}
 
 function bookCSS(fontScale: number): string {
   return `
@@ -50,7 +64,7 @@ function isTyping(e: KeyboardEvent): boolean {
   return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
 
-export function Reader({ vault, doc, onClose }: Props) {
+export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<FoliateView | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -68,6 +82,10 @@ export function Reader({ vault, doc, onClose }: Props) {
   const [card, setCard] = useState<{ id: string; rect: BookSelection["rect"]; justCreated?: boolean } | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [quick, setQuick] = useState(() => localStorage.getItem(QUICK_KEY) === "1");
+  const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) === "1");
+  const [backTo, setBackTo] = useState<string | null>(null);
+  const panelRef = useRef<CompanionHandle>(null);
+  const pendingSearch = useRef<string | null>(null);
 
   // Latest values for event listeners registered once.
   const selectionRef = useRef<BookSelection | null>(null);
@@ -167,9 +185,10 @@ export function Reader({ vault, doc, onClose }: Props) {
         const h = await vault.createHighlight(docRef.current, { quote: sel.text, prefix, suffix, location: sel.cfi, color, chapter });
         setHighlights([...highlightsRef.current, h]);
         draw(h);
+        void search.indexer.noteChanged(h.notePath);
         return h;
       }),
-    [draw, queue, setHighlights, vault],
+    [draw, queue, search, setHighlights, vault],
   );
 
   const updateHighlight = useCallback(
@@ -180,11 +199,12 @@ export function Reader({ vault, doc, onClose }: Props) {
         const next = await vault.updateHighlight(current, patch);
         setHighlights(highlightsRef.current.map((x) => (x.id === id ? next : x)));
         if (patch.color && patch.color !== current.color) draw(next);
+        void search.indexer.noteChanged(next.notePath);
       }).catch((e) => {
         console.error(e);
         setToast("Couldn’t save the highlight note");
       }),
-    [draw, queue, setHighlights, vault],
+    [draw, queue, search, setHighlights, vault],
   );
 
   const deleteHighlight = useCallback(
@@ -195,11 +215,12 @@ export function Reader({ vault, doc, onClose }: Props) {
         await vault.deleteHighlight(docRef.current, current);
         setHighlights(highlightsRef.current.filter((x) => x.id !== id));
         undraw(current);
+        void search.indexer.noteChanged(current.notePath);
       }).catch((e) => {
         console.error(e);
         setToast("Couldn’t delete the highlight note");
       }),
-    [queue, setHighlights, undraw, vault],
+    [queue, search, setHighlights, undraw, vault],
   );
 
   const showToast = useCallback((text: string) => setToast(text), []);
@@ -228,6 +249,44 @@ export function Reader({ vault, doc, onClose }: Props) {
     setSelection(null);
   }, []);
 
+  const showPanel = useCallback((open: boolean) => {
+    setPanelOpen(open);
+    localStorage.setItem(PANEL_KEY, open ? "1" : "0");
+  }, []);
+
+  const searchFor = useCallback(
+    (q: string) => {
+      if (panelRef.current) panelRef.current.search(q);
+      else pendingSearch.current = q;
+      showPanel(true);
+    },
+    [showPanel],
+  );
+
+  useEffect(() => {
+    if (panelOpen && pendingSearch.current !== null && panelRef.current) {
+      panelRef.current.search(pendingSearch.current);
+      pendingSearch.current = null;
+    }
+  }, [panelOpen]);
+
+  /** Opens a search result: in this book, another book, or (notes) in the panel. */
+  const openHit = useCallback(
+    (hit: SearchHit) => {
+      const c = hit.chunk;
+      if (!c.location || !c.documentId) return;
+      if (c.documentId !== docRef.current.id) {
+        onOpenDocument(c.documentId, c.location);
+        return;
+      }
+      const view = viewRef.current;
+      if (!view) return;
+      setBackTo(view.lastLocation?.cfi ?? null);
+      void goToLocation(view, c.location);
+    },
+    [onOpenDocument],
+  );
+
   const runAction = useCallback(
     (action: SelectionAction) => {
       const sel = selectionRef.current;
@@ -252,17 +311,43 @@ export function Reader({ vault, doc, onClose }: Props) {
           showToast("Ask AI arrives in milestone 6.");
           break;
         case "search":
-          showToast("Search arrives in milestone 4.");
+          searchFor(sel.text);
           break;
       }
       clearSelection();
     },
-    [clearSelection, createHighlight, showToast],
+    [clearSelection, createHighlight, searchFor, showToast],
   );
+
+  // Ctrl+K on a closed panel: focus its box once it has opened.
+  const focusPanelOnOpen = useRef(false);
+  useEffect(() => {
+    if (panelOpen && focusPanelOnOpen.current) {
+      focusPanelOnOpen.current = false;
+      panelRef.current?.focus();
+    }
+  }, [panelOpen]);
 
   /** Keys work whether focus is in the app or inside the book's frame. */
   const onKey = useCallback(
     (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        if (panelRef.current) panelRef.current.focus();
+        else {
+          focusPanelOnOpen.current = true;
+          showPanel(true);
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        setPanelOpen((o) => {
+          localStorage.setItem(PANEL_KEY, o ? "0" : "1");
+          return !o;
+        });
+        return;
+      }
       if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       const view = viewRef.current;
       if (!view) return;
@@ -300,7 +385,7 @@ export function Reader({ vault, doc, onClose }: Props) {
       }
       e.preventDefault();
     },
-    [clearSelection, runAction],
+    [clearSelection, runAction, showPanel],
   );
 
   // Open the book.
@@ -457,7 +542,9 @@ export function Reader({ vault, doc, onClose }: Props) {
         view.renderer.setStyles?.(bookCSS(Number(localStorage.getItem(FONT_KEY)) || 100));
       }
       setToc(view.book.toc ?? []);
-      await view.init({ lastLocation: doc.position ?? null, showTextStart: !doc.position });
+      const start = startAt && !startAt.startsWith("page:") ? startAt : doc.position;
+      await view.init({ lastLocation: start ?? null, showTextStart: !start });
+      if (startAt?.startsWith("page:")) await goToLocation(view, startAt);
       if (!cancelled) setStatus("ready");
     })().catch((e) => {
       if (cancelled) return;
@@ -518,7 +605,7 @@ export function Reader({ vault, doc, onClose }: Props) {
   const chapter = location?.tocItem?.label;
 
   return (
-    <div className="reader">
+    <div className={`reader${panelOpen ? " with-panel" : ""}`}>
       <header className="reader-bar">
         <button type="button" onClick={() => void close()} title="Back to library">
           ← Library
@@ -528,6 +615,9 @@ export function Reader({ vault, doc, onClose }: Props) {
           {chapter && <span className="chapter"> · {chapter}</span>}
         </div>
         <div className="reader-tools">
+          <button type="button" onClick={() => showPanel(!panelOpen)} aria-expanded={panelOpen} title="Search (Ctrl+K)">
+            Search
+          </button>
           <button type="button" onClick={() => setListOpen((o) => !o)} aria-expanded={listOpen}>
             Highlights{highlights.length ? ` (${highlights.length})` : ""}
           </button>
@@ -644,6 +734,22 @@ export function Reader({ vault, doc, onClose }: Props) {
             Highlight as soon as I select text (hold Alt to just select)
           </label>
         </aside>
+      )}
+
+      {panelOpen && (
+        <CompanionPanel ref={panelRef} service={search} documentId={doc.id} onOpen={openHit} onClose={() => showPanel(false)} />
+      )}
+      {backTo && (
+        <button
+          type="button"
+          className="back-chip"
+          onClick={() => {
+            if (viewRef.current) void viewRef.current.goTo(backTo);
+            setBackTo(null);
+          }}
+        >
+          ← Back to where I was
+        </button>
       )}
 
       {selection && <SelectionToolbar selection={selection} onAction={runAction} />}

@@ -164,3 +164,18 @@ describe("Vault", () => {
     expect(await vault.readCover(doc)).toEqual(new Uint8Array([7, 8]));
   });
 });
+
+describe("vault id", () => {
+  it("gives a vault a stable id, and adds one to vaults made before ids existed", async () => {
+    const fs = new MemoryFS();
+    const a = await Vault.open(fs);
+    expect(a.id).toMatch(/^v_[0-9a-z]{10}$/);
+    expect((await Vault.open(fs)).id).toBe(a.id);
+    const old = new MemoryFS();
+    await old.mkdir(".appreader");
+    await old.writeText(".appreader/vault.json", '{"version":1,"created":"2026-01-01"}');
+    const v = await Vault.open(old);
+    expect(v.id).toMatch(/^v_/);
+    expect(JSON.parse(await old.readText(".appreader/vault.json"))).toMatchObject({ created: "2026-01-01", id: v.id });
+  });
+});

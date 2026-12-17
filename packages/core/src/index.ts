@@ -6,3 +6,7 @@ export * from "./memory-fs";
 export * from "./vault";
 export * from "./anchor";
 export * from "./highlights";
+export * from "./chunk";
+export * from "./search";
+export * from "./indexer";
+export * from "./hash-embedder";

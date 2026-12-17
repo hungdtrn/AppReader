@@ -1,5 +1,6 @@
 import type { Document, Vault } from "@appreader/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { createSearchService, type SearchService } from "./search/search-service";
 import { Library } from "./Library";
 import { forgetVault, type RestoreResult, restoreVault } from "./platform/platform";
 import { Reader } from "./reader/Reader";
@@ -8,7 +9,23 @@ import { Welcome } from "./Welcome";
 export function App() {
   const [vault, setVault] = useState<Vault | null>(null);
   const [restore, setRestore] = useState<RestoreResult | null>(null);
-  const [reading, setReading] = useState<Document | null>(null);
+  const [reading, setReading] = useState<{ doc: Document; at?: string } | null>(null);
+  const [search, setSearch] = useState<SearchService | null>(null);
+
+  const onLibraryChanged = useCallback(() => void search?.indexer.refresh(), [search]);
+
+  // One search index per open vault.
+  useEffect(() => {
+    if (!vault) return;
+    const service = createSearchService(vault);
+    setSearch(service);
+    // Lets the end-to-end tests check the index.
+    (window as unknown as { __appreaderSearch?: SearchService }).__appreaderSearch = service;
+    return () => {
+      service.dispose();
+      setSearch(null);
+    };
+  }, [vault]);
 
   useEffect(() => {
     restoreVault()
@@ -25,14 +42,28 @@ export function App() {
     return <Welcome onOpen={setVault} reopen={restore.status === "needs-permission" ? restore : undefined} />;
   }
 
-  if (reading) {
-    return <Reader key={reading.id} vault={vault} doc={reading} onClose={() => setReading(null)} />;
+  if (reading && search) {
+    return (
+      <Reader
+        key={`${reading.doc.id}:${reading.at ?? ""}`}
+        vault={vault}
+        doc={reading.doc}
+        startAt={reading.at}
+        search={search}
+        onClose={() => setReading(null)}
+        onOpenDocument={async (id, at) => {
+          const doc = (await vault.listDocuments()).find((d) => d.id === id);
+          if (doc) setReading({ doc, at });
+        }}
+      />
+    );
   }
 
   return (
     <Library
       vault={vault}
-      onOpenDocument={setReading}
+      onOpenDocument={(doc) => setReading({ doc })}
+      onChanged={onLibraryChanged}
       onSwitchVault={async () => {
         await forgetVault();
         setRestore({ status: "none" });
