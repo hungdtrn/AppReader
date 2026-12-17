@@ -1,0 +1,249 @@
+// End-to-end tests of the real desktop app. See harness.mjs for how it runs.
+// The tests run in order and share one app data folder (like one person using
+// the app), including an app restart.
+//
+//   pnpm tauri build --debug --no-bundle && pnpm --filter @appreader/desktop e2e
+
+import assert from "node:assert/strict";
+import { cpSync, existsSync, rmSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { FIXTURES, startHarness, waitFor } from "./harness.mjs";
+
+const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-e2e-shots");
+mkdirSync(SHOTS, { recursive: true });
+
+let h;
+let b;
+const vault = mkdtempSync(join(tmpdir(), "appreader vault ")); // a space in the path on purpose
+
+// Read text through the page: WebKit's driver reports '' for some visible text.
+const text = (sel) => b.execute((s) => document.querySelector(s)?.textContent?.trim() ?? null, sel);
+const texts = (sel) => b.execute((s) => [...document.querySelectorAll(s)].map((e) => e.textContent.trim()), sel);
+const readNote = (name) => readFileSync(join(vault, "books", name), "utf8");
+const bookNotes = () => readdirSync(join(vault, "books")).filter((f) => f.endsWith(".md"));
+const noteWithTitle = (title) => bookNotes().find((f) => readNote(f).includes(`title: ${title}`));
+
+/** The book pages foliate has loaded (its shadow roots are closed, so ask its renderer). */
+const bookFrameInfo = () =>
+  b.execute(() => {
+    const contents = document.querySelector("foliate-view")?.renderer?.getContents?.() ?? [];
+    const docs = contents.map((c) => c.doc).filter(Boolean);
+    const frames = docs;
+    const body = docs.map((d) => d.body?.innerText ?? "").join("\n");
+    return { frames: frames.length, text: body.slice(0, 200), hasCanvas: docs.some((d) => d.querySelector("canvas")) };
+  });
+
+async function addBooks(files) {
+  const input = await b.$('input[type="file"]');
+  // WebDriver uploads one path per call on a multiple file input.
+  for (const f of files) await input.addValue(join(FIXTURES, f));
+}
+
+async function openBook(title) {
+  await (await b.$(`//button[contains(@class,"book")][.//span[contains(@class,"title")][text()="${title}"]]`)).click();
+  await waitFor(async () => (await text(".reader-title")) && !(await (await b.$(".reader-status")).isExisting()), {
+    message: `reader for ${title}`,
+    timeout: 30000,
+  });
+  await b.pause(600);
+}
+
+async function backToLibrary() {
+  await (await b.$("button=← Library")).click();
+  await (await b.$(".library")).waitForExist({ timeout: 15000 });
+}
+
+before(async () => {
+  h = await startHarness();
+  b = await h.launch();
+});
+
+after(async () => {
+  await b?.deleteSession().catch(() => {});
+  await h?.stop();
+});
+
+// Take a screenshot of whatever is on screen when a test fails.
+let current = "";
+const step = (name, fn) =>
+  test(name, async () => {
+    current = name;
+    try {
+      await fn();
+    } catch (e) {
+      await h.screenshot(join(SHOTS, `${name.replace(/[^\w]+/g, "-")}.png`));
+      throw e;
+    }
+  });
+
+describe("desktop app", { timeout: 300000 }, () => {
+  step("D1 launches and shows the welcome screen", async () => {
+    await (await b.$("button=Open vault folder…")).waitForExist({ timeout: 20000 });
+    assert.equal(await text("h1"), "AppReader");
+    // Browser-storage option is for the web version only.
+    assert.equal(await (await b.$("button=Try it in browser storage")).isExisting(), false);
+  });
+
+  step("D2 opens an empty folder through the real folder dialog and creates the vault", async () => {
+    await (await b.$("button=Open vault folder…")).click();
+    await h.pickFolderInDialog(vault);
+    await waitFor(async () => (await text(".error")) ?? (await text(".empty h2")), { message: "library or error" }).then((t) =>
+      assert.equal(t, "Your library is empty"),
+    );
+    for (const p of ["documents", "books", "notes", ".appreader/vault.json"]) assert.ok(existsSync(join(vault, p)), `${p} exists`);
+    assert.match(await text(".vault-name"), /appreader vault/);
+  });
+
+  step("D3 adds an EPUB, a PDF and a scripted EPUB, reading their metadata and covers", async () => {
+    await addBooks(["maps-book.epub", "systems.pdf", "scripted.epub"]);
+    const want = ["Maps and Territories", "Scripted Book", "Thinking Test PDF"];
+    await waitFor(async () => JSON.stringify(await texts(".meta .title")) === JSON.stringify(want), {
+      message: `titles ${want}`,
+      timeout: 30000,
+    }).catch(async (e) => assert.fail(`${e.message}; got ${JSON.stringify(await texts(".meta .title"))}`));
+    assert.deepEqual((await texts(".meta .author")).slice(0, 2), ["A. Test Author", "A. Test Author"]);
+    assert.deepEqual(readdirSync(join(vault, "documents")).sort(), ["maps-book.epub", "scripted.epub", "systems.pdf"]);
+
+    const note = readNote(noteWithTitle("Maps and Territories"));
+    assert.match(note, /^---\nid: d_[0-9a-z]{10}\ntype: document\nformat: epub\n/);
+    assert.match(note, /author: A\. Test Author/);
+    assert.match(note, /source: documents\/maps-book\.epub/);
+    assert.match(note, /\n# Maps and Territories\n/);
+    assert.equal(readdirSync(join(vault, ".appreader/covers")).length, 3);
+  });
+
+  step("D4 opens an EPUB in the reader and turns pages", async () => {
+    await openBook("Maps and Territories");
+    assert.match(await text(".reader-title"), /Maps and Territories · Chapter 1: The Map/);
+    const frame = await bookFrameInfo();
+    assert.ok(frame.frames > 0, "book frame rendered");
+    assert.match(frame.text, /The map is not the territory/);
+    const before = await text(".percent");
+    await b.keys("ArrowRight");
+    await b.pause(600);
+    await b.keys("ArrowRight");
+    await waitFor(async () => (await text(".percent")) !== before, { message: "position to change" });
+    await h.screenshot(join(SHOTS, "D4-reader.png"));
+  });
+
+  step("D5 contents panel jumps to a chapter", async () => {
+    await (await b.$("button=Contents")).click();
+    assert.deepEqual(await texts(".toc li button"), ["Chapter 1: The Map", "Chapter 2: Abstraction", "Chương 3: Bản đồ và lãnh thổ"]);
+    await (await b.$("button=Chương 3: Bản đồ và lãnh thổ")).click();
+    await waitFor(async () => /Chương 3/.test(await text(".reader-title")), { message: "chapter 3" });
+    assert.match((await bookFrameInfo()).text, /Bản đồ không phải là lãnh thổ/);
+  });
+
+  step("D6 selecting text shows the toolbar, and Copy puts the text and source on the clipboard", async () => {
+    // Drag the real mouse over the first sentence of chapter 3.
+    const box = await b.execute(() => {
+      const docs = document.querySelector("foliate-view").renderer.getContents().map((c) => c.doc);
+      const doc = docs.find((d) => d?.body?.innerText.includes("Bản đồ không phải"));
+      const p = [...doc.querySelectorAll("p")].find((el) => el.textContent.startsWith("Bản đồ không phải"));
+      const r = doc.createRange();
+      r.setStart(p.firstChild, 0);
+      r.setEnd(p.firstChild, 30);
+      const rect = r.getClientRects()[0];
+      const frame = doc.defaultView.frameElement.getBoundingClientRect();
+      const scale = frame.width / doc.defaultView.innerWidth || 1;
+      return { x: frame.left + rect.left * scale, y: frame.top + (rect.top + rect.height / 2) * scale, w: rect.width * scale };
+    });
+    await b.performActions([
+      {
+        type: "pointer",
+        id: "mouse",
+        parameters: { pointerType: "mouse" },
+        actions: [
+          { type: "pointerMove", x: Math.round(box.x + 1), y: Math.round(box.y), origin: "viewport" },
+          { type: "pointerDown", button: 0 },
+          { type: "pointerMove", x: Math.round(box.x + box.w / 2), y: Math.round(box.y), origin: "viewport", duration: 100 },
+          { type: "pointerMove", x: Math.round(box.x + box.w - 1), y: Math.round(box.y), origin: "viewport", duration: 100 },
+          { type: "pointerUp", button: 0 },
+        ],
+      },
+    ]);
+    await b.releaseActions();
+    await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
+    assert.deepEqual(await texts(".sel-toolbar > button"), ["✦ Ask", "Search", "Copy"]);
+    await h.screenshot(join(SHOTS, "D6-selection.png"));
+    await (await b.$(".sel-toolbar").$("button=Copy")).click();
+    await waitFor(async () => (await text(".toast")) === "Copied with source", { message: "copied toast" });
+    assert.equal(await (await b.$(".sel-toolbar")).isExisting(), false);
+  });
+
+  step("D7 going back saves the reading position in the book note", async () => {
+    await b.pause(1800); // position is saved 1.5 s after the last page change
+    await backToLibrary();
+    const note = readNote(noteWithTitle("Maps and Territories"));
+    assert.match(note, /\nposition: epubcfi\(/);
+    assert.match(note, /\nprogress: (0\.\d+|1)\n/);
+  });
+
+  step("D8 opens a PDF, one page centred, and turns pages", async () => {
+    await openBook("Thinking Test PDF");
+    const frame = await bookFrameInfo();
+    assert.ok(frame.hasCanvas, "PDF page drawn");
+    assert.match(frame.text, /Systems thinking/);
+    assert.equal(await text(".reader-tools button"), "Fit width");
+    const before = await text(".percent");
+    await b.keys("ArrowRight");
+    await waitFor(async () => (await text(".percent")) !== before, { message: "PDF page turn" });
+    await h.screenshot(join(SHOTS, "D8-pdf.png"));
+    await backToLibrary();
+  });
+
+  step("D9 a script inside a book does not run", async () => {
+    await openBook("Scripted Book");
+    assert.match((await bookFrameInfo()).text, /The map is not the territory/);
+    const result = await b.execute(() => ({ pwned: Boolean(window.__pwned), title: document.title }));
+    assert.deepEqual(result, { pwned: false, title: "AppReader" });
+    await backToLibrary();
+  });
+
+  step("D10 a book copied into documents/ by hand shows up with its metadata", async () => {
+    cpSync(join(FIXTURES, "maps-book.epub"), join(vault, "documents", "copied in.epub"));
+    await openBook("Scripted Book");
+    await backToLibrary(); // the library rescans when shown
+    await waitFor(async () => (await texts(".meta .title")).filter((t) => t === "Maps and Territories").length === 2, {
+      message: "copied book in library",
+    });
+    assert.ok(bookNotes().some((f) => readNote(f).includes("source: documents/copied in.epub")));
+  });
+
+  step("D11 after restarting the app, the vault and reading position come back without asking again", async () => {
+    // Leave one copy of the book, so we know which one we read.
+    const copied = bookNotes().find((f) => readNote(f).includes("source: documents/copied in.epub"));
+    rmSync(join(vault, "books", copied));
+    rmSync(join(vault, "documents", "copied in.epub"));
+    assert.match(readNote(noteWithTitle("Maps and Territories")), /\nposition: epubcfi\(/);
+
+    await b.deleteSession();
+    b = await h.launch();
+    await waitFor(async () => (await texts(".meta .title")).length === 3, { message: "library after restart", timeout: 20000 });
+    assert.equal(await (await b.$("button=Open vault folder…")).isExisting(), false);
+    await openBook("Maps and Territories");
+    assert.match(await text(".reader-title"), /Chương 3/); // where we left off in D5–D7
+    assert.match((await bookFrameInfo()).text, /Bản đồ không phải là lãnh thổ/);
+    await backToLibrary();
+  });
+
+  step("D12 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+    const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
+    mkdirSync(join(obsidian, ".obsidian"));
+    writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');
+    mkdirSync(join(obsidian, "notes"));
+    writeFileSync(join(obsidian, "notes", "My idea.md"), "# My idea\n\nLinks to [[Other]].\n");
+    mkdirSync(join(obsidian, "documents"));
+    cpSync(join(FIXTURES, "systems.pdf"), join(obsidian, "documents", "systems.pdf"));
+
+    await (await b.$("button=Switch vault")).click();
+    await (await b.$("button=Open vault folder…")).click();
+    await h.pickFolderInDialog(obsidian);
+    await waitFor(async () => (await texts(".meta .title")).includes("Thinking Test PDF"), { message: "adopted PDF", timeout: 20000 });
+    assert.equal(readFileSync(join(obsidian, ".obsidian", "app.json"), "utf8"), '{"theme":"obsidian"}\n');
+    assert.equal(readFileSync(join(obsidian, "notes", "My idea.md"), "utf8"), "# My idea\n\nLinks to [[Other]].\n");
+    assert.ok(existsSync(join(obsidian, ".appreader", "vault.json")));
+  });
+});

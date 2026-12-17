@@ -8,9 +8,11 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "test": "echo 'desktop shell has no tests'",
-    "typecheck": "echo 'desktop shell has no TypeScript'"
+    "typecheck": "echo 'desktop shell has no TypeScript'",
+    "e2e": "node --test --test-concurrency=1 --test-reporter=spec e2e/*.e2e.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.1"
+    "@tauri-apps/cli": "^2.13.1",
+    "webdriverio": "^10.2.0"
   }
 }

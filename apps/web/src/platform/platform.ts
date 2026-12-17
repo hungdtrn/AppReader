@@ -34,7 +34,9 @@ export async function forgetVault(): Promise<void> {
 export async function pickVault(): Promise<Vault | null> {
   if (isDesktop) {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const path = await open({ directory: true, multiple: false, title: "Choose your vault folder" });
+    // recursive: grant access to everything inside the folder, not just its
+    // direct children (otherwise .appreader/vault.json etc. are forbidden).
+    const path = await open({ directory: true, recursive: true, multiple: false, title: "Choose your vault folder" });
     if (typeof path !== "string") return null;
     return openDesktopVault(path);
   }

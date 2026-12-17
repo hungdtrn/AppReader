@@ -1,0 +1,9 @@
+# Test books
+
+Small books used by the end-to-end tests (`apps/web/e2e`, `apps/desktop/e2e`).
+
+- `maps-book.epub`: EPUB 3, title "Maps and Territories", author "A. Test Author",
+  a cover image, three chapters (the third in Vietnamese). Made by `make_epub.py`.
+- `scripted.epub`: the same book titled "Scripted Book", with a `<script>` in
+  chapter 1 that tries to change the app's window. The app must block it.
+- `systems.pdf`: a 3-page A5 PDF titled "Thinking Test PDF".
