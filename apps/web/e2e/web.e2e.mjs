@@ -1297,8 +1297,11 @@ describe("web app", { timeout: 420000 }, () => {
     await page.evaluate(() => localStorage.removeItem("appreader.ai"));
     try {
       await selectInBook(6);
-      await page.keyboard.press("l");
-      await page.waitForFunction(() => document.querySelector(".lookup-entry li")?.textContent === "a map");
+      await page.locator(".sel-toolbar").getByRole("button", { name: "Look up" }).click();
+      await page.waitForFunction(() => document.querySelector(".lookup-entry li")?.textContent === "a map", null, { timeout: 15000 }).catch(async () => {
+        const popup = await lookupPopup().textContent({ timeout: 1000 }).catch(() => "(no popup)");
+        throw new Error(`Look up didn't show the dictionary entry; popup: ${popup}`);
+      });
       await lookupPopup().getByRole("button", { name: "Set up AI" }).click();
       await lookupPopup().waitFor({ state: "detached" });
       await page.locator(".companion .ai-settings").waitFor();
@@ -1389,6 +1392,11 @@ describe("web app", { timeout: 420000 }, () => {
 
   step("W57 connects to the sync server with the admin key and uploads the whole vault", async () => {
     sync = await startSyncServer();
+    // Start from the library even if an earlier step stopped in the reader.
+    if (!(await page.locator(".library").count())) {
+      await page.keyboard.press("Escape");
+      await backToLibrary();
+    }
     await chip(page).waitFor();
     assert.equal(await chip(page).textContent(), "Sync");
     await connect(page, sync.admin, "Laptop browser");
