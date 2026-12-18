@@ -45,8 +45,8 @@ const watch = (page) => {
 async function openTab(url) {
   const page = watch(await ctx.newPage());
   await page.goto(url);
-  const id = await sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, url);
-  assert.ok(id, `tab id for ${url}`);
+  // The tab's address can show up a moment after the page loads.
+  const id = await waitFor(() => sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, url), { message: `tab id for ${url}` });
   return { page, id };
 }
 
