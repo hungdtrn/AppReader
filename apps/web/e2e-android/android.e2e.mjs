@@ -16,7 +16,9 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { _android as android } from "playwright";
+import { chromium } from "playwright";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { startSyncServer } from "../../../tests/sync-server/start.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -25,28 +27,63 @@ const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-android-e
 const PKG = "dev.appreader.app";
 const APK = process.env.APK;
 
-let device;
+let browser;
 let page;
 let sync;
 const problems = [];
 
+const run = promisify(execFile);
+const log = (m) => console.log(`[android ${new Date().toISOString().slice(11, 19)}] ${m}`);
+
+/** Run adb; give up after `ms` instead of hanging the whole job. */
+async function adb(args, ms = 60_000) {
+  const { stdout } = await run("adb", args, { timeout: ms, maxBuffer: 64 * 1024 * 1024, encoding: "buffer" });
+  return stdout;
+}
+const shell = async (cmd, ms) => (await adb(["shell", cmd], ms)).toString();
+
+async function waitFor(what, fn, ms = 90_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn().catch(() => undefined);
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+const device = {
+  screenshot: async ({ path }) => writeFile(path, await adb(["exec-out", "screencap", "-p"])),
+};
+
+let port = 9333;
 async function launch() {
-  await device.shell(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
-  const webview = await device.webView({ pkg: PKG }, { timeout: 90_000 });
-  page = await webview.page();
+  await shell(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+  const pid = await waitFor("the app to start", async () => (await shell(`pidof ${PKG}`)).trim());
+  log(`app running, pid ${pid}`);
+  const socket = `webview_devtools_remote_${pid}`;
+  await waitFor("the app's web view", async () => (await shell("cat /proc/net/unix")).includes(socket));
+  port += 1;
+  await adb(["forward", `tcp:${port}`, `localabstract:${socket}`]);
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60_000 });
+  page = await waitFor("the app's page", async () =>
+    browser.contexts().flatMap((c) => c.pages()).find((p) => !p.url().startsWith("about:")),
+  );
+  log(`connected to ${page.url()}`);
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !/favicon|ERR_FILE_NOT_FOUND/.test(m.text()) && problems.push(`console: ${m.text()}`));
   await page.waitForLoadState();
 }
 
 async function stop() {
-  await device.shell(`am force-stop ${PKG}`);
+  await browser?.close().catch(() => {});
+  await shell(`am force-stop ${PKG}`);
   await new Promise((r) => setTimeout(r, 1500));
 }
 
 /** Files under the app's vault, read with run-as (debug builds only). */
 async function deviceFiles() {
-  const out = (await device.shell(`run-as ${PKG} sh -c 'cd files 2>/dev/null || cd .; find . -path "*/vault/*" -type f'`)).toString();
+  const out = await shell(`run-as ${PKG} find . -path "*/vault/*" -type f`);
   return out
     .split("\n")
     .map((l) => l.trim().replace(/^.*?\/vault\//, ""))
@@ -54,7 +91,8 @@ async function deviceFiles() {
 }
 
 async function deviceRead(rel) {
-  return (await device.shell(`run-as ${PKG} sh -c 'cat "$(find . -path "*/vault/${rel}" | head -1)"'`)).toString();
+  const path = (await shell(`run-as ${PKG} find . -path "*/vault/${rel}"`)).split("\n")[0].trim();
+  return shell(`run-as ${PKG} cat "${path}"`);
 }
 
 async function serverFiles() {
@@ -98,22 +136,22 @@ const step = (name, fn) =>
   });
 
 before(async () => {
-  [device] = await android.devices();
-  assert.ok(device, "an Android emulator or device is connected (adb devices)");
+  log((await adb(["devices"])).toString().trim().replace(/\n/g, " | "));
   if (APK) {
     assert.ok(existsSync(APK), `APK exists: ${APK}`);
-    await device.shell(`pm uninstall ${PKG}`).catch(() => {});
-    await device.installApk(APK);
+    await adb(["uninstall", PKG]).catch(() => {});
+    log("installing the APK");
+    await adb(["install", "-r", APK], 300_000);
   }
   // Reachable from the emulator as 10.0.2.2.
   sync = await startSyncServer({ host: "0.0.0.0" });
+  log(`sync server at ${sync.url}`);
   await launch();
 });
 
 after(async () => {
   await stop().catch(() => {});
   await sync?.stop();
-  await device?.close();
 });
 
 describe("Android app", { timeout: 600_000 }, () => {
