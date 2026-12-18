@@ -172,7 +172,8 @@ describe("files", () => {
         resolve();
       }, 100);
     });
-    await new Promise((r) => setTimeout(r, 200));
+    // The server notices the cut-off connection on its own schedule (slower under load).
+    for (let i = 0; i < 100 && (await fsp.readdir(join(dataDir, "tmp"))).length; i++) await new Promise((r) => setTimeout(r, 30));
     expect((await get("big.bin")).text).toBe("old");
     expect((await changes()).latest).toBe(1);
     expect(await fsp.readdir(join(dataDir, "tmp"))).toEqual([]);
@@ -338,10 +339,15 @@ describe("downloads and events", () => {
     await new Promise((r) => setTimeout(r, 50));
     await put("a.md", "x", 0);
     await put("b.md", "y", 0);
-    for (let i = 0; i < 50 && !events.includes(2); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 150 && !events.includes(2); i++) await new Promise((r) => setTimeout(r, 20));
     ctl.abort();
     await reading;
-    expect(events).toEqual([0, 1, 2]);
+    // The first event is the current state; two quick changes may arrive as
+    // one event naming the newest revision.
+    expect(events[0]).toBe(0);
+    expect(events.at(-1)).toBe(2);
+    expect([...events].sort((a, b) => a - b)).toEqual(events);
+    expect(new Set(events).size).toBe(events.length);
   });
 
   it("answers CORS preflights for the apps", async () => {

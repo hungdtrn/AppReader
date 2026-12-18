@@ -1,0 +1,138 @@
+# Setting up sync
+
+AppReader keeps your vault the same on all your devices through a small sync
+server that you run yourself: on your PC, a home server or NAS, a Raspberry
+Pi, or a rented cloud server. On the server your vault is a normal folder, so
+it is also a backup you can open in Obsidian. How sync works and every edge
+case it handles: [SYNC.md](SYNC.md).
+
+## 1. Start the server (Docker)
+
+You need Docker with Compose. From a copy of this repository:
+
+```bash
+cd deploy
+mkdir -p data
+export UID GID=$(id -g)        # so the files in data/ belong to you
+docker compose up -d --build
+docker compose logs appreader-sync
+```
+
+The log shows the **admin key** once, on the first start:
+
+```
+  Admin key (shown once; keep it safe): ar_admin_…
+```
+
+Keep it somewhere safe (a password manager). It is only used to add devices.
+
+- `deploy/data/vault/` is your vault on the server. `deploy/data/sync.db` is
+  the server's records. Back up the whole `data` folder.
+- The server listens on port 8080 (`SYNC_PORT=9000 docker compose up -d` to
+  change it).
+- **Without Compose:** `docker build -f apps/server/Dockerfile -t appreader-sync .`
+  from the repository root, then
+  `docker run -d -p 8080:8080 -v "$PWD/data:/data" --user "$(id -u):$(id -g)" appreader-sync`.
+- **Prebuilt image:** each release also publishes
+  `ghcr.io/<owner>/appreader-sync` for amd64 and arm64 (Raspberry Pi, most
+  NAS boxes). While the repository is private, the image is too: run
+  `docker login ghcr.io` with a GitHub token that can read packages, then
+  put `image: ghcr.io/<owner>/appreader-sync:latest` in place of `build:`.
+- **Without Docker:** Node 22 or newer:
+  `pnpm install && pnpm --filter @appreader/server build`, then
+  `DATA_DIR=./data node apps/server/dist/server.mjs`.
+
+## 2. Connect each device
+
+In AppReader, click **Sync** (top right of the library), then enter:
+
+- **Server address:** e.g. `http://192.168.1.10:8080` on your home network,
+  or `https://sync.example.com`.
+- **Admin key** (the `ar_admin_…` key above).
+- **This device's name**, e.g. "Laptop" or "Phone".
+
+The device gets its own key and the admin key is not kept on it. The first
+sync uploads (or downloads) the whole vault; after that only changes travel.
+Sync then runs by itself: when the app opens, a couple of seconds after you
+change something, within seconds of a change on another device, and every
+minute.
+
+Connecting a device that already has books and notes to a server that has
+others merges them: nothing is deleted, files with the same name and
+different content are kept as both versions ("conflict" copies).
+
+## 3. Reach it from everywhere
+
+On your home network, `http://<the server's address>:8080` is enough. To sync
+when you are away from home:
+
+- **Tailscale (easiest, free for personal use):** install Tailscale on the
+  server and on your devices. Then use `http://<server's Tailscale name or
+  100.x address>:8080` everywhere. Nothing is exposed to the internet.
+- **A cloud server or a reverse proxy with HTTPS:** put the server behind
+  Caddy, which gets a certificate automatically:
+
+  ```
+  sync.example.com {
+      reverse_proxy 127.0.0.1:8080
+  }
+  ```
+
+  Use `https://sync.example.com` in AppReader. Allow long-lived connections
+  (the change stream) and large uploads (books) in any other proxy you use.
+
+The **web version** of AppReader, when opened from an `https://` address,
+can only reach an `https://` sync server (browsers block `http://` from
+secure pages). The desktop app can use either.
+
+## Managing devices and keys
+
+Run these next to the running server (`docker compose exec appreader-sync …`):
+
+| Command | What it does |
+|---|---|
+| `node server.mjs devices` | Lists the devices added, with when each was last seen |
+| `node server.mjs revoke <id>` | A lost phone: its key stops working at once; other devices keep syncing |
+| `node server.mjs reset-admin-key` | Prints a new admin key; the old one stops working (devices keep theirs) |
+
+## Updating
+
+```bash
+git pull
+cd deploy && docker compose up -d --build
+```
+
+The data folder is kept. Devices that are syncing reconnect by themselves.
+
+## Restoring from a backup
+
+Stop the server, put the backed-up `data` folder back, start it again.
+Devices notice that the server went back in time and send what they have
+that is newer, rather than taking the older copies (see E14 in
+[SYNC.md](SYNC.md)).
+
+## Optional: SearXNG for web search
+
+The same Compose file can run [SearXNG](searxng.md), which lets the web
+version of AppReader show search results inside its side panel. Edit
+`deploy/searxng/settings.yml` (at least `secret_key`), then:
+
+```bash
+docker compose --profile search up -d
+```
+
+It listens on `http://127.0.0.1:8888` (this machine only). In AppReader:
+**Search internet** → ⚙ → SearXNG → that address.
+
+## Troubleshooting
+
+| You see | Check |
+|---|---|
+| "Can't reach the sync server" | The address and port; that the device is on the same network or Tailscale; `docker compose ps` |
+| "That address isn't an AppReader sync server" | The port belongs to something else, or a proxy in front answers instead |
+| "The server doesn't accept that admin key" | Copy the key again from the first start's log, or make a new one with `reset-admin-key` |
+| "The sync server doesn't accept this device's key" | The device was revoked: Disconnect, then connect again with the admin key |
+| **Sync paused** | Many files would be deleted at once. Open Sync: delete them everywhere, or get them back |
+| A note named "… (conflict 2026-12-18 1530).md" | It was changed in the same place on two devices; both versions are kept. Copy what you need, delete the copy |
+| Permission denied in the server's log | `data/` must belong to the user the container runs as: `sudo chown -R $(id -u):$(id -g) deploy/data` |
+| SearXNG won't start: "Address family not supported" | Already handled in the Compose file (`GRANIAN_HOST=0.0.0.0`) |

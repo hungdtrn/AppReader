@@ -19,7 +19,7 @@ import { join, dirname } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Transform, type Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
-import { caseKey, isSyncablePath, normalizeSyncPath, syncPathProblem } from "@appreader/core/sync";
+import { caseKey, isSyncablePath, normalizeSyncPath, syncPathProblem } from "@appreader/core/sync/paths";
 
 export interface FileRecord {
   path: string;
@@ -52,6 +52,8 @@ export class SyncError extends Error {
 export interface StoreOptions {
   dataDir: string;
   maxFileBytes?: number;
+  /** For maintenance commands next to a running server: don't touch uploads in progress or scan. */
+  maintenance?: boolean;
 }
 
 const DEFAULT_MAX_FILE = 512 * 1024 * 1024; // E23
@@ -87,7 +89,7 @@ export class Store {
   static async open(opts: StoreOptions): Promise<Store> {
     await fsp.mkdir(join(opts.dataDir, "vault"), { recursive: true });
     // Leftovers of uploads interrupted by a stop are thrown away.
-    await fsp.rm(join(opts.dataDir, "tmp"), { recursive: true, force: true });
+    if (!opts.maintenance) await fsp.rm(join(opts.dataDir, "tmp"), { recursive: true, force: true });
     await fsp.mkdir(join(opts.dataDir, "tmp"), { recursive: true });
     const db = new DatabaseSync(join(opts.dataDir, "sync.db"));
     db.exec(`
@@ -117,7 +119,7 @@ export class Store {
     init.run("server_id", randomUUID());
     init.run("rev", "0");
     const store = new Store(opts, db);
-    await store.scan(); // E4, E5
+    if (!opts.maintenance) await store.scan(); // E4, E5
     return store;
   }
 

@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc -p . && tsc -p tsconfig.node.json",
     "test": "echo 'no web unit tests yet'",
-    "e2e": "node --test --test-concurrency=1 --test-reporter=spec e2e/*.e2e.mjs"
+    "e2e": "node --test --test-concurrency=1 --test-reporter=spec e2e/*.e2e.mjs",
+    "e2e:android": "node --test --test-concurrency=1 --test-reporter=spec e2e-android/*.e2e.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.22.0",

@@ -38,6 +38,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @appreader/web exec playwright install --with-deps chromium
       - run: pnpm --filter @appreader/web build
+      - run: pnpm --filter @appreader/server build
       - run: pnpm --filter @appreader/web e2e
         env:
           E2E_SCREENSHOTS: ${{ runner.temp }}/shots
@@ -70,6 +71,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build the app (debug, no installer)
         run: pnpm --filter @appreader/desktop tauri build --debug --no-bundle
+      - run: pnpm --filter @appreader/server build
       - run: pnpm --filter @appreader/desktop e2e
         env:
           E2E_SCREENSHOTS: ${{ runner.temp }}/shots
@@ -78,3 +80,86 @@ jobs:
         with:
           name: desktop-e2e-screenshots
           path: ${{ runner.temp }}/shots
+
+  # The sync server's Docker image builds, starts, and answers.
+  server-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f apps/server/Dockerfile -t appreader-sync .
+      - name: Start it and check it answers
+        run: |
+          mkdir -p data && sudo chown 1000:1000 data
+          docker run -d --name sync -p 8080:8080 -v "$PWD/data:/data" appreader-sync
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/api/info && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/api/info | grep -q appreader-sync
+          docker logs sync | grep -q "Admin key"
+          docker exec sync node --no-warnings server.mjs devices
+          test -d data/vault
+          docker stop sync
+
+  # The Android app: build a debug APK and drive it in an Android emulator
+  # (library, adding a book, reading, highlighting, syncing with a server).
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Android NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: android
+      - run: pnpm install --frozen-lockfile
+      - name: Generate the Android project
+        working-directory: apps/desktop
+        run: |
+          pnpm tauri android init --ci
+          bash ../../scripts/android-patch.sh
+      - name: Build the APK (debug, emulator architecture)
+        working-directory: apps/desktop
+        run: pnpm tauri android build --debug --apk --target x86_64
+      - name: Find the APK
+        run: |
+          apk=$(find apps/desktop/src-tauri/gen/android -name "*.apk" -path "*debug*" | head -1)
+          test -n "$apk" && ls -la "$apk"
+          echo "APK=$PWD/$apk" >> "$GITHUB_ENV"
+      - run: pnpm --filter @appreader/server build
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the app in an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          E2E_SCREENSHOTS: ${{ runner.temp }}/shots
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: pnpm --filter @appreader/web e2e:android
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-e2e-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

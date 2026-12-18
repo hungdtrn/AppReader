@@ -1,0 +1,42 @@
+# AppReader sync server, and optionally SearXNG for web search.
+# See docs/SYNC-SETUP.md.
+#
+#   cd deploy
+#   mkdir -p data                      # your vault on the server: a plain folder
+#   docker compose up -d --build       # sync server only
+#   docker compose logs appreader-sync # the admin key, printed on first start
+#
+#   docker compose --profile search up -d   # also SearXNG (edit searxng/settings.yml first)
+
+services:
+  appreader-sync:
+    build:
+      context: ..
+      dockerfile: apps/server/Dockerfile
+    image: appreader-sync
+    restart: unless-stopped
+    # Runs as you, so the files in ./data are yours (export UID GID if unset).
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      - "${SYNC_PORT:-8080}:8080"
+    volumes:
+      # data/vault is your vault (open it in Obsidian if you like);
+      # data/sync.db is the server's records. Back up the whole folder.
+      - ./data:/data
+    environment:
+      MAX_FILE_MB: "512"
+      SCAN_SECONDS: "60"
+
+  searxng:
+    profiles: ["search"]
+    image: docker.io/searxng/searxng:latest
+    restart: unless-stopped
+    ports:
+      # Only on this machine by default; use "8888:8080" to reach it from your network.
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
+    volumes:
+      - ./searxng:/etc/searxng
+    environment:
+      SEARXNG_BASE_URL: "http://localhost:${SEARXNG_PORT:-8888}/"
+      # Listen on IPv4: some hosts have IPv6 turned off, and SearXNG then fails to start.
+      GRANIAN_HOST: "0.0.0.0"

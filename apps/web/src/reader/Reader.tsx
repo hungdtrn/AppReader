@@ -1,4 +1,6 @@
 import type { Document, Highlight, HighlightColor, HighlightPatch, SearchHit, Vault } from "@appreader/core";
+import { SyncControl } from "../sync/SyncControl";
+import type { SyncService } from "../sync/sync-service";
 import { applyTheme, bookCSS, layoutAttributes, loadReadingSettings, type ReadingSettings, saveReadingSettings, stepSetting } from "./reading-settings";
 import { ReadingSettingsPanel } from "./ReadingSettingsPanel";
 import type { SearchService } from "../search/search-service";
@@ -19,6 +21,7 @@ interface Props {
   doc: Document;
   /** Called with the latest version of the document (progress saved). */
   onClose: (doc: Document) => void;
+  sync?: SyncService | null;
   search: SearchService;
   /** Open at this location instead of where you left off (a CFI, or "page:N" for PDFs). */
   startAt?: string;
@@ -64,7 +67,7 @@ function isTyping(e: KeyboardEvent): boolean {
   return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
 
-export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }: Props) {
+export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, sync }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<FoliateView | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -819,6 +822,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           {chapter && <span className="chapter"> · {chapter}</span>}
         </div>
         <div className="reader-tools">
+          {sync?.getStatus().connected && <SyncControl service={sync} />}
           <button type="button" onClick={() => showPanel(!panelOpen)} aria-expanded={panelOpen} title="Search (Ctrl+K)">
             Search
           </button>

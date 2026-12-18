@@ -1,0 +1,11 @@
+# SearXNG for AppReader's "Search internet" (web version). See docs/searxng.md.
+use_default_settings: true
+server:
+  # Change this: e.g. `openssl rand -hex 32`
+  secret_key: "change-me-to-a-long-random-string"
+  limiter: false          # fine for a private server; turn on if it is public
+  public_instance: false
+search:
+  formats: [html, json]
+ui:
+  results_on_new_tab: true  # most sites refuse to be shown inside a frame

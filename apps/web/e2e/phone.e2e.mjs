@@ -1,0 +1,168 @@
+// The app on a phone-sized touch screen (Chromium emulating a Pixel 7): the
+// layout the Android app uses. Needs a web build (pnpm --filter @appreader/web build).
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium, devices } from "playwright";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const FIXTURES = resolve(here, "../../../tests/fixtures");
+const PORT = 4174;
+const URL = `http://localhost:${PORT}/`;
+const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-web-e2e-shots");
+mkdirSync(SHOTS, { recursive: true });
+
+let server;
+let browser;
+let page;
+let cdp;
+const problems = [];
+
+before(async () => {
+  server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], { cwd: resolve(here, ".."), stdio: "ignore", detached: true });
+  browser = await chromium.launch();
+  const ctx = await browser.newContext({ ...devices["Pixel 7"] });
+  await ctx.addInitScript(() => {
+    try {
+      localStorage.setItem("appreader.embedder", "hash");
+    } catch {}
+  });
+  page = await ctx.newPage();
+  cdp = await ctx.newCDPSession(page);
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
+  for (let i = 0; ; i++) {
+    try {
+      await page.goto(URL);
+      break;
+    } catch (e) {
+      if (i > 60) throw e;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+});
+
+after(async () => {
+  await browser?.close();
+  if (server) process.kill(-server.pid);
+});
+
+const step = (name, fn) =>
+  test(name, async () => {
+    try {
+      await fn();
+    } catch (e) {
+      await page.screenshot({ path: join(SHOTS, `${name.replace(/[^\w]+/g, "-")}.png`) });
+      throw e;
+    }
+  });
+
+const viewport = () => page.viewportSize();
+const box = (sel) => page.locator(sel).first().boundingBox();
+const bookFrame = () => page.frames().find((f) => f !== page.mainFrame() && f.url().startsWith("blob:"));
+
+/** A finger swipe across the screen (real touch events). */
+async function swipe(fromX, toX, y) {
+  const point = (x) => [{ x, y, id: 1 }];
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(fromX) });
+  for (let i = 1; i <= 8; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(fromX + ((toX - fromX) * i) / 8) });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+describe("phone layout", { timeout: 180000 }, () => {
+  step("P1 the library fits a phone screen", async () => {
+    await page.getByRole("button", { name: "Try it in browser storage" }).tap();
+    await page.getByText("Your library is empty").waitFor();
+    await page.locator("input[type=file]").setInputFiles([join(FIXTURES, "maps-book.epub")]);
+    await page.getByText("Added 1 book").waitFor({ timeout: 20000 });
+    const { width } = viewport();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
+    for (const name of ["Sync", "Add books"]) {
+      const b = await page.getByRole("button", { name }).first().boundingBox();
+      assert.ok(b && b.x >= 0 && b.x + b.width <= width, `${name} is on screen`);
+      assert.ok(b.height >= 40, `${name} is big enough to tap (${b.height}px)`);
+    }
+  });
+
+  step("P2 a book opens full width; a swipe turns the page", async () => {
+    await page.locator(".book", { hasText: "Maps and Territories" }).tap();
+    await page.locator(".reader-status").waitFor({ state: "detached", timeout: 20000 });
+    await page.waitForTimeout(800);
+    const view = await box(".book-view");
+    assert.ok(view.width >= viewport().width - 2, `book is full width (${view.width})`);
+    const before = await page.locator(".percent").textContent();
+    const y = view.y + view.height / 2;
+    await swipe(view.x + view.width * 0.85, view.x + view.width * 0.15, y);
+    await page.waitForFunction((b) => document.querySelector(".percent")?.textContent !== b, before, { timeout: 5000 }).catch(() => {
+      throw new Error(`swipe didn't turn the page (still ${before})`);
+    });
+  });
+
+  step("P3 the side panel is a sheet at the bottom, and the page stays visible above it", async () => {
+    await page.getByRole("button", { name: "Search", exact: true }).tap();
+    await page.locator(".companion").waitFor();
+    await page.waitForTimeout(300);
+    const sheet = await box(".companion");
+    const { width, height } = viewport();
+    assert.ok(Math.abs(sheet.width - width) <= 1, `sheet is full width (${sheet.width})`);
+    assert.ok(sheet.y > height * 0.3, `sheet starts below the top third (${sheet.y})`);
+    assert.ok(Math.abs(sheet.y + sheet.height - height) <= 1, "sheet sits at the bottom");
+    const view = await box(".book-view");
+    assert.ok(view.width >= width - 2, "the book isn't squeezed sideways");
+    await page.locator(".companion input").first().fill("map");
+    await page.keyboard.press("Enter");
+    await page.locator(".companion .result, .companion [data-result]").first().waitFor({ timeout: 15000 }).catch(async () => {
+      // Results markup differs by kind; any list item in the panel will do.
+      await page.locator(".companion li").first().waitFor({ timeout: 5000 });
+    });
+    await page.screenshot({ path: join(SHOTS, "phone-panel.png") });
+    await page.getByRole("button", { name: "Close" }).first().tap().catch(() => page.keyboard.press("Control+\\"));
+  });
+
+  step("P4 selecting text shows the toolbar on screen, within reach", async () => {
+    const frame = bookFrame();
+    await frame.evaluate(() => {
+      const p = [...document.querySelectorAll("p")].find((el) => el.textContent.trim().length > 20);
+      const r = document.createRange();
+      r.setStart(p.firstChild, 0);
+      r.setEnd(p.firstChild, 12);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      document.dispatchEvent(new Event("selectionchange"));
+      p.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    await page.locator(".sel-toolbar").waitFor({ timeout: 5000 });
+    const t = await box(".sel-toolbar");
+    const { width, height } = viewport();
+    assert.ok(t.x >= 0 && t.x + t.width <= width + 1, `toolbar within the screen width (${t.x}, ${t.width})`);
+    assert.ok(t.y >= 0 && t.y + t.height <= height, "toolbar within the screen height");
+    await page.screenshot({ path: join(SHOTS, "phone-toolbar.png") });
+    await page.locator(".sel-toolbar [aria-label^=\"Highlight\"]").first().tap();
+    await page.locator(".sel-toolbar").waitFor({ state: "detached" });
+  });
+
+  step("P5 the Sync dialog fits the screen", async () => {
+    await page.getByRole("button", { name: "← Library" }).tap();
+    await page.locator(".sync-chip").tap();
+    const d = await box(".sync-dialog");
+    const { width, height } = viewport();
+    assert.ok(d.x >= 0 && d.x + d.width <= width, "dialog fits the width");
+    assert.ok(d.y >= 0 && d.y + d.height <= height, `dialog fits the height (${d.y}, ${d.height})`);
+    // Not clipped by anything: a tap on Connect lands on Connect.
+    const c = await box(".sync-dialog button[type=submit], .sync-dialog button.primary");
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.textContent, [c.x + c.width / 2, c.y + c.height / 2]);
+    assert.equal(hit?.trim(), "Connect");
+    await page.screenshot({ path: join(SHOTS, "phone-sync.png") });
+    assert.deepEqual(problems, []);
+  });
+});

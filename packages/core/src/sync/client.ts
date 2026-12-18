@@ -102,6 +102,62 @@ export class SyncClient {
     return { serverId: body.serverId, latest: body.latest };
   }
 
+  /** Adds a device with the server's admin key; returns this device's own key. */
+  static async addDevice(url: string, adminKey: string, name: string, doFetch: typeof fetch = (...a) => fetch(...a)): Promise<{ id: string; token: string }> {
+    let res: Response;
+    try {
+      res = await doFetch(`${url.replace(/\/+$/, "")}/api/devices`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+    } catch (e) {
+      throw new SyncTransportError("offline", `Can't reach the sync server (${e instanceof Error ? e.message : String(e)}).`);
+    }
+    if (res.status === 401) throw new SyncTransportError("auth", "The server doesn't accept that admin key.", 401);
+    const body = (await res.json().catch(() => ({}))) as { id?: string; token?: string };
+    if (!res.ok || !body.token || !body.id) throw new SyncTransportError("protocol", "That address isn't an AppReader sync server.", res.status);
+    return { id: body.id, token: body.token };
+  }
+
+  /**
+   * Listens for "something changed" from the server and calls `onLatest`
+   * with the newest revision, until `signal` aborts or the connection drops
+   * (then it resolves, or rejects on an error; reconnecting is up to you).
+   */
+  async watch(onLatest: (latest: number) => void, signal: AbortSignal): Promise<void> {
+    const res = await this.request("/api/events", { signal });
+    if (!res.ok || !res.body) throw new SyncTransportError("protocol", "The sync server's change stream isn't available.", res.status);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        buffer += value;
+        let end: number;
+        while ((end = buffer.indexOf("\n\n")) >= 0) {
+          const event = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          for (const line of event.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            try {
+              const latest = (JSON.parse(line.slice(5)) as { latest?: unknown }).latest;
+              if (typeof latest === "number") onLatest(latest);
+            } catch {
+              // Not ours: ignore.
+            }
+          }
+        }
+      }
+    } catch (e) {
+      if (signal.aborted) return;
+      throw new SyncTransportError("offline", `Lost the sync server's change stream (${e instanceof Error ? e.message : String(e)}).`);
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
   async changes(since: number, limit = 500): Promise<ChangesPage> {
     const res = await this.request(`/api/changes?since=${since}&limit=${limit}`);
     const body = await this.json<ChangesPage>(res);

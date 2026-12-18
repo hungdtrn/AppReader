@@ -13,6 +13,8 @@ import { FIXTURES, startHarness, waitFor } from "./harness.mjs";
 import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
 import { startFakeDictionary } from "../../../tests/fake-dictionary/server.mjs";
+import { startSyncServer } from "../../../tests/sync-server/start.mjs";
+import { networkInterfaces } from "node:os";
 
 const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-e2e-shots");
 mkdirSync(SHOTS, { recursive: true });
@@ -861,5 +863,56 @@ describe("desktop app", { timeout: 300000 }, () => {
     assert.equal(readFileSync(join(obsidian, ".obsidian", "app.json"), "utf8"), '{"theme":"obsidian"}\n');
     assert.equal(readFileSync(join(obsidian, "notes", "My idea.md"), "utf8"), "# My idea\n\nLinks to [[Other]].\n");
     assert.ok(existsSync(join(obsidian, ".appreader", "vault.json")));
+  });
+
+  // ── v2: sync ─────────────────────────────────────────────────────────
+  let sync;
+  const serverFile = (...p) => readFileSync(join(sync.vaultDir, ...p), "utf8");
+
+  /** Fills a form field by its label (the WebKit driver drops repeated letters when typing). */
+  const fill = (label, value) =>
+    b.execute(
+      (l, v) => {
+        const lab = [...document.querySelectorAll(".sync-dialog label")].find((x) => x.textContent.startsWith(l));
+        const input = lab.querySelector("input");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, v);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      },
+      label,
+      value,
+    );
+
+  step("D40 connects to a sync server on the home network (plain http, not localhost) and uploads the vault", async () => {
+    // A non-loopback address of this machine, like a NAS at http://192.168.1.10:8080.
+    const lan = Object.values(networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+    assert.ok(lan, "no network address to test with");
+    sync = await startSyncServer({ host: lan });
+    await (await b.$(".sync-chip")).click();
+    await (await b.$(".sync-dialog")).waitForExist();
+    await fill("Server address", sync.url);
+    await fill("Admin key", sync.admin);
+    await fill("This device", "Desktop test");
+    await (await (await b.$(".sync-dialog")).$("button=Connect")).click();
+    await waitFor(async () => (await b.execute(() => document.querySelector(".sync-chip")?.dataset.syncState)) === "ok", { message: "synced", timeout: 30000 });
+    assert.match((await text(".sync-dialog .sync-connected")) ?? "", /Connected to http:\/\/[\d.]+:\d+ as Desktop test/);
+    await waitFor(() => existsSync(join(sync.vaultDir, "documents", "systems.pdf")), { message: "book uploaded" });
+    assert.equal(serverFile("notes", "My idea.md"), "# My idea\n\nLinks to [[Other]].\n");
+    assert.ok(!existsSync(join(sync.vaultDir, ".obsidian")), "Obsidian's settings are not synced");
+    await b.keys(["Escape"]);
+  });
+
+  step("D41 a note from another device arrives in the vault folder; an edit made outside the app is sent on Sync now", async () => {
+    writeFileSync(join(sync.vaultDir, "notes", "From phone.md"), "Written on the phone.\n");
+    const obsidian = await b.execute(() => localStorage.getItem("appreader.lastVaultPath"));
+    await waitFor(() => existsSync(join(obsidian, "notes", "From phone.md")), { message: "note arrived", timeout: 30000 });
+    assert.equal(readFileSync(join(obsidian, "notes", "From phone.md"), "utf8"), "Written on the phone.\n");
+    // Obsidian (outside the app) edits a note; Sync now sends it.
+    writeFileSync(join(obsidian, "notes", "My idea.md"), "# My idea\n\nLinks to [[Other]].\nEdited in Obsidian.\n");
+    await (await b.$(".sync-chip")).click();
+    await (await (await b.$(".sync-dialog")).$("button=Sync now")).click();
+    await waitFor(() => serverFile("notes", "My idea.md").includes("Edited in Obsidian."), { message: "edit uploaded", timeout: 20000 });
+    await b.keys(["Escape"]);
+    await h.screenshot(join(SHOTS, "sync.png"));
+    await sync.stop();
   });
 });

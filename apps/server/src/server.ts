@@ -12,7 +12,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
-import { decodeSyncPath } from "@appreader/core/sync";
+import { decodeSyncPath } from "@appreader/core/sync/paths";
 import { type FileRecord, type Store, SyncError } from "./store";
 
 export interface ServerOptions {

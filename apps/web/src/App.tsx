@@ -4,6 +4,7 @@ import { createSearchService, type SearchService } from "./search/search-service
 import { Library } from "./Library";
 import { forgetVault, type RestoreResult, restoreVault } from "./platform/platform";
 import { Reader } from "./reader/Reader";
+import { SyncService } from "./sync/sync-service";
 import { Welcome } from "./Welcome";
 
 export function App() {
@@ -11,6 +12,9 @@ export function App() {
   const [restore, setRestore] = useState<RestoreResult | null>(null);
   const [reading, setReading] = useState<{ doc: Document; at?: string } | null>(null);
   const [search, setSearch] = useState<SearchService | null>(null);
+  const [sync, setSync] = useState<SyncService | null>(null);
+  /** Bumped when sync changed files here, so the library looks again. */
+  const [synced, setSynced] = useState(0);
 
   const onLibraryChanged = useCallback(() => void search?.indexer.refresh(), [search]);
 
@@ -26,6 +30,21 @@ export function App() {
       setSearch(null);
     };
   }, [vault]);
+
+  // One sync service per open vault (does nothing until connected in Sync).
+  useEffect(() => {
+    if (!vault) return;
+    const service = new SyncService(vault, () => setSynced((n) => n + 1));
+    setSync(service);
+    return () => {
+      service.dispose();
+      setSync(null);
+    };
+  }, [vault]);
+
+  useEffect(() => {
+    if (synced) void search?.indexer.refresh();
+  }, [synced, search]);
 
   useEffect(() => {
     restoreVault()
@@ -50,6 +69,7 @@ export function App() {
         doc={reading.doc}
         startAt={reading.at}
         search={search}
+        sync={sync}
         onClose={() => setReading(null)}
         onOpenDocument={async (id, at) => {
           const doc = (await vault.listDocuments()).find((d) => d.id === id);
@@ -62,6 +82,8 @@ export function App() {
   return (
     <Library
       vault={vault}
+      sync={sync}
+      synced={synced}
       onOpenDocument={(doc) => setReading({ doc })}
       onChanged={onLibraryChanged}
       onSwitchVault={async () => {

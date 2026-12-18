@@ -5,7 +5,8 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -14,6 +15,7 @@ import { chromium } from "playwright";
 import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
 import { startFakeDictionary } from "../../../tests/fake-dictionary/server.mjs";
+import { startSyncServer } from "../../../tests/sync-server/start.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(here, "../../../tests/fixtures");
@@ -26,6 +28,7 @@ let server;
 let ai; // stand-in AI server (milestone 6)
 let engine; // stand-in search engine (Search internet)
 let dictionary; // stand-in Wiktionary (Look up)
+let sync; // the real sync server (v2)
 let browser;
 let page;
 const problems = []; // page errors and CSP violations
@@ -184,6 +187,7 @@ after(async () => {
   await ai?.close();
   await engine?.close();
   await dictionary?.close();
+  await sync?.stop();
   await browser?.close();
   if (server) process.kill(-server.pid);
 });
@@ -1306,4 +1310,193 @@ describe("web app", { timeout: 420000 }, () => {
     await backToLibrary();
   });
 
+  // ── v2: sync between devices ─────────────────────────────────────────
+  // Two devices: this page (with the books, highlights and notes made above)
+  // and a second browser profile with its own empty storage, both syncing
+  // through the real sync server.
+
+  /** Files in a page's browser-storage vault, as path → text (books as their size). */
+  const opfsFiles = (p) =>
+    p.evaluate(async () => {
+      const out = {};
+      const walk = async (dir, prefix) => {
+        for await (const [name, h] of dir.entries()) {
+          if (name.startsWith(".")) continue;
+          const path = prefix ? `${prefix}/${name}` : name;
+          if (h.kind === "directory") await walk(h, path);
+          else {
+            const f = await h.getFile();
+            out[path] = /\.(md|txt)$/.test(name) ? await f.text() : `<${f.size} bytes>`;
+          }
+        }
+      };
+      await walk(await navigator.storage.getDirectory(), "");
+      return out;
+    });
+  const opfsWrite = (p, path, text) =>
+    p.evaluate(
+      async ([path, text]) => {
+        let dir = await navigator.storage.getDirectory();
+        const parts = path.split("/");
+        for (const d of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(d, { create: true });
+        const w = await (await dir.getFileHandle(parts.at(-1), { create: true })).createWritable();
+        await w.write(text);
+        await w.close();
+      },
+      [path, text],
+    );
+  const opfsRemove = (p, dir) => p.evaluate(async (d) => (await navigator.storage.getDirectory()).removeEntry(d, { recursive: true }), dir);
+  const serverFiles = async () => {
+    const out = {};
+    const walk = async (rel) => {
+      for (const e of await readdir(join(sync.vaultDir, rel), { withFileTypes: true })) {
+        const path = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) await walk(path);
+        else out[path] = /\.(md|txt)$/.test(e.name) ? readFileSync(join(sync.vaultDir, path), "utf8") : `<${statSync(join(sync.vaultDir, path)).size} bytes>`;
+      }
+    };
+    await walk("");
+    return out;
+  };
+  /** Waits until a check passes (sync is asynchronous). */
+  const eventually = async (what, check, timeout = 20000) => {
+    const end = Date.now() + timeout;
+    let last;
+    for (;;) {
+      try {
+        return await check();
+      } catch (e) {
+        last = e;
+      }
+      if (Date.now() > end) throw new Error(`${what}: ${last?.message ?? last}`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  };
+  const chip = (p) => p.locator(".sync-chip");
+  async function connect(p, key, name) {
+    await chip(p).click();
+    const dialog = p.getByRole("dialog", { name: "Sync" });
+    await dialog.getByLabel("Server address").fill(sync.url);
+    await dialog.getByLabel("Admin key or device key").fill(key);
+    await dialog.getByLabel("This device's name").fill(name);
+    await dialog.getByRole("button", { name: "Connect" }).click();
+    await dialog.getByText(`Connected to ${sync.url}`).waitFor({ timeout: 15000 });
+    await p.locator('.sync-chip[data-sync-state="ok"]').waitFor({ timeout: 30000 });
+    await p.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+  }
+  let page2;
+
+  step("W57 connects to the sync server with the admin key and uploads the whole vault", async () => {
+    sync = await startSyncServer();
+    await chip(page).waitFor();
+    assert.equal(await chip(page).textContent(), "Sync");
+    await connect(page, sync.admin, "Laptop browser");
+    const local = await opfsFiles(page);
+    assert.ok(Object.keys(local).length >= 8, `vault: ${Object.keys(local)}`);
+    await eventually("server has the vault", async () => assert.deepEqual(await serverFiles(), local));
+    // Only this device's own key is kept, never the admin key.
+    const stored = await page.evaluate(() => JSON.stringify(localStorage));
+    assert.ok(!stored.includes(sync.admin), "admin key must not be stored");
+    assert.match(stored, /ar_dev_/);
+  });
+
+  step("W58 a second device connects and gets every book, highlight and note", async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    await ctx2.addInitScript(() => {
+      try {
+        localStorage.setItem("appreader.embedder", "hash");
+      } catch {}
+    });
+    page2 = await ctx2.newPage();
+    page2.on("pageerror", (e) => problems.push(`[${currentStep} page2] pageerror: ${e.message}`));
+    page2.on("console", (m) => {
+      if (m.type() === "error" || /Content Security Policy|Refused/.test(m.text())) problems.push(`page2 ${m.type()}: ${m.text()}`);
+    });
+    await page2.goto(URL);
+    await page2.getByRole("button", { name: "Try it in browser storage" }).click();
+    await page2.getByText("Your library is empty").waitFor();
+    await connect(page2, sync.admin, "Phone browser");
+    await eventually("device 2 matches device 1", async () => assert.deepEqual(await opfsFiles(page2), await opfsFiles(page)));
+    // The library shows them, with their titles, without reopening.
+    const titles = await page.locator(".meta .title").allTextContents();
+    assert.equal(titles.length, 4);
+    await page2.waitForFunction((n) => document.querySelectorAll(".meta .title").length === n, titles.length);
+    assert.deepEqual(await page2.locator(".meta .title").allTextContents(), titles);
+    // Highlights made on device 1 are drawn when the book opens on device 2.
+    await page2.locator(".book", { hasText: "Maps and Territories" }).click();
+    await page2.waitForFunction(() => (document.querySelector(".book-view")?.getAttribute("data-drawn") ?? "").trim().length > 0, null, { timeout: 20000 });
+    await page2.getByRole("button", { name: "← Library" }).click();
+  });
+
+  step("W59 changes reach the other device by themselves within seconds", async () => {
+    // A book added on device 2 appears in device 1's library, no button pressed.
+    await page2.locator("input[type=file]").setInputFiles({ name: "Second copy.pdf", mimeType: "application/pdf", buffer: readFileSync(join(FIXTURES, "systems.pdf")) });
+    await page2.getByText("Added 1 book").waitFor({ timeout: 20000 });
+    await page.waitForFunction(() => document.querySelectorAll(".meta .title").length === 5, null, { timeout: 20000 });
+    // A note written straight into the server's folder (e.g. Obsidian there) reaches both.
+    writeFileSync(join(sync.vaultDir, "notes", "From the server.md"), "Written on the server.\n");
+    await eventually("device 1 got the server note", async () => assert.equal((await opfsFiles(page))["notes/From the server.md"], "Written on the server.\n"));
+    await eventually("device 2 got the server note", async () => assert.equal((await opfsFiles(page2))["notes/From the server.md"], "Written on the server.\n"));
+  });
+
+  async function syncNow(p) {
+    await chip(p).click();
+    const dialog = p.getByRole("dialog", { name: "Sync" });
+    await dialog.getByRole("button", { name: "Sync now" }).click();
+    await dialog.locator(".sync-line", { hasText: "Last synced just now" }).waitFor({ timeout: 15000 });
+    return dialog;
+  }
+
+  step("W60 a note changed in the same place on both devices: both versions are kept and listed", async () => {
+    await opfsWrite(page, "notes/From the server.md", "Version from device 1.\n");
+    await opfsWrite(page2, "notes/From the server.md", "Version from device 2.\n");
+    let dialog = await syncNow(page);
+    await page.keyboard.press("Escape");
+    dialog = await syncNow(page2);
+    await dialog.locator(".sync-conflicts li").first().waitFor();
+    assert.deepEqual(await dialog.locator(".sync-conflicts li").allTextContents(), [await dialog.locator(".sync-conflicts li").first().textContent()]);
+    const copy = await dialog.locator(".sync-conflicts li").first().textContent();
+    assert.match(copy, /^notes\/From the server \(conflict \d{4}-\d\d-\d\d \d{4}\)\.md$/);
+    assert.equal(await chip(page2).getAttribute("data-sync-state"), "warn");
+    await dialog.getByRole("button", { name: "Clear this list" }).click();
+    await page2.keyboard.press("Escape");
+    await eventually("both devices keep both versions", async () => {
+      const one = await opfsFiles(page);
+      assert.equal(one["notes/From the server.md"], "Version from device 1.\n");
+      assert.equal(one[copy], "Version from device 2.\n");
+      assert.deepEqual(await opfsFiles(page2), one);
+    });
+  });
+
+  step("W61 storage cleared on one device: sync pauses instead of deleting everywhere, and gets the files back", async () => {
+    const before = await serverFiles();
+    for (const d of ["documents", "books", "notes"]) await opfsRemove(page2, d);
+    const dialog = await (async () => {
+      await chip(page2).click();
+      const d = page2.getByRole("dialog", { name: "Sync" });
+      await d.getByRole("button", { name: "Sync now" }).click();
+      return d;
+    })();
+    await dialog.locator(".sync-paused").waitFor({ timeout: 15000 });
+    assert.match(await dialog.locator(".sync-paused").textContent(), /files are missing from this device/);
+    assert.equal(await chip(page2).getAttribute("data-sync-state"), "warn");
+    assert.deepEqual(await serverFiles(), before, "nothing deleted on the server");
+    await dialog.getByRole("button", { name: "Get them back" }).click();
+    await eventually("device 2 has everything again", async () => assert.deepEqual(await opfsFiles(page2), before));
+    await page2.keyboard.press("Escape");
+  });
+
+  step("W62 disconnecting stops syncing and forgets the device key; no errors on either device", async () => {
+    await chip(page2).click();
+    const dialog = page2.getByRole("dialog", { name: "Sync" });
+    await dialog.getByRole("button", { name: "Disconnect" }).click();
+    await dialog.getByLabel("Server address").waitFor();
+    await page2.keyboard.press("Escape");
+    assert.equal(await chip(page2).getAttribute("data-sync-state"), "off");
+    assert.doesNotMatch(await page2.evaluate(() => JSON.stringify(localStorage)), /ar_dev_/);
+    await page2.context().close();
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*(401|404)/.test(p));
+    assert.deepEqual(unexpected, []);
+  });
 });

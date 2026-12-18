@@ -21,8 +21,10 @@ export const CSP = [
   // version (your SearXNG, shown in a sandboxed iframe). The desktop app shows
   // web pages in a separate browser view, not a frame.
   "frame-src 'self' blob: https: http:",
-  // https: and localhost are for the AI provider you choose (e.g. a local Ollama).
-  "connect-src 'self' blob: data: https: http://localhost:* http://127.0.0.1:*",
+  // https: and http: are for servers you choose: the AI provider (e.g. a local
+  // Ollama) and your sync server, which may be on your home network
+  // (http://192.168.1.10:8080) or Tailscale. Book pages still can't run scripts.
+  "connect-src 'self' blob: data: https: http:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'none'",

@@ -135,6 +135,9 @@ export class FixedLayout extends HTMLElement {
         const transform = frame => {
             let { element, iframe, width, height, blank, onZoom } = frame
             if (!iframe) return
+            // AppReader patch: the page's document is gone when the book was
+            // closed before a resize callback ran (see VENDORED.md).
+            if (onZoom && !iframe.contentDocument) return
             if (onZoom) onZoom({ doc: frame.iframe.contentDocument, scale })
             const iframeScale = onZoom ? scale : 1
             Object.assign(iframe.style, {

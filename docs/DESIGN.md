@@ -288,8 +288,8 @@ service), and the server keeps the vault as a plain folder (not CouchDB).
 Design, protocol and every edge case: [SYNC.md](SYNC.md).
 
 1. **Sync server and sync engine** (done): `apps/server`, `packages/core/src/sync`, tested with several simulated devices against the real server, including randomised races.
-2. **Sync in the desktop and web apps:** settings screen (server address, device key), status, paused-deletion confirmation, conflict list; end-to-end tests with two apps and a real server.
-3. **Docker image and setup guide,** optionally with SearXNG in the same compose file.
+2. **Sync in the desktop and web apps** (done): Sync button with status in the library and reader bars; connect with the admin key (the device gets its own key); syncs on open, after edits, on changes from other devices (the server's event stream) and every minute; paused deletions and conflict copies are shown with what to do. End-to-end tests: two browser profiles and the desktop app with the real server.
+3. **Docker image and setup guide** (done): `apps/server/Dockerfile`, `deploy/docker-compose.yml` (with SearXNG as an option), [SYNC-SETUP.md](SYNC-SETUP.md); CI builds and starts the image; releases publish it to ghcr.io for amd64 and arm64.
 4. **Android app** (Tauri mobile): phone layout (bottom sheet, long-press toolbar, swipe), APK from GitHub Actions, emulator tests.
 5. **iPhone** (optional; needs an Apple developer account).
 

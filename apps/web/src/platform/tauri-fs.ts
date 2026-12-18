@@ -7,9 +7,12 @@ export class TauriFS implements VaultFS {
   readonly name: string;
 
   /** @param root absolute path of the vault folder */
-  constructor(private readonly root: string) {
+  constructor(
+    private readonly root: string,
+    name?: string,
+  ) {
     this.sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
-    this.name = root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+    this.name = name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
   }
 
   private abs(path: string): string {

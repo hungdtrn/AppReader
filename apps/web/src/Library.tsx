@@ -1,6 +1,9 @@
 import { DOCUMENT_FORMATS, type Document, type Vault } from "@appreader/core";
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import { isMobileApp } from "./platform/platform";
 import { enrichDocument } from "./reader/metadata";
+import { SyncControl } from "./sync/SyncControl";
+import type { SyncService } from "./sync/sync-service";
 
 interface Props {
   vault: Vault;
@@ -8,11 +11,14 @@ interface Props {
   onOpenDocument: (doc: Document) => void;
   /** Called after the library changed (books added or found), so search can index them. */
   onChanged?: () => void;
+  sync?: SyncService | null;
+  /** Changes when sync brought changes from another device. */
+  synced?: number;
 }
 
 const ACCEPT = DOCUMENT_FORMATS.map((f) => `.${f}`).join(",");
 
-export function Library({ vault, onSwitchVault, onOpenDocument, onChanged }: Props) {
+export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync, synced }: Props) {
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -45,6 +51,12 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged }: Pro
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Books and notes that arrived from another device.
+  useEffect(() => {
+    if (synced) void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [synced]);
 
   async function importFiles(files: Iterable<File>) {
     const errors: string[] = [];
@@ -96,12 +108,15 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged }: Pro
           {vault.name}
         </div>
         <div className="topbar-actions">
+          {sync && <SyncControl service={sync} />}
           <button type="button" className="primary" onClick={() => fileInput.current?.click()}>
             Add books
           </button>
-          <button type="button" onClick={onSwitchVault}>
-            Switch vault
-          </button>
+          {!isMobileApp && (
+            <button type="button" onClick={onSwitchVault}>
+              Switch vault
+            </button>
+          )}
         </div>
         <input
           ref={fileInput}

@@ -18,3 +18,7 @@ copy a newer commit and note it here.
   A ResizeObserver callback can fire after a book is closed or another opens,
   and `columnize` then threw "Cannot read properties of null (reading
   'documentElement')". Re-apply this when updating.
+- `fixed-layout.js`, `transform`: same race for PDFs and other fixed-layout
+  books. A resize after the book closed called `onZoom` with no document, and
+  `pdf.js` `render` threw "Cannot read properties of null (reading
+  'documentElement')". Re-apply this when updating.

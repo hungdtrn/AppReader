@@ -38,6 +38,8 @@ export interface SyncResult {
   pulled: number;
   /** Files sent to the server (uploads and deletions). */
   pushed: number;
+  /** Files written or deleted here by this run (to refresh what the app shows). */
+  changed: string[];
   /** Conflict copies made: the other version of each is next to it. */
   conflicts: string[];
   /** Files that didn't sync, and why (names the server refuses, files too large). */
@@ -59,6 +61,12 @@ export interface SyncEngineOptions {
   now?: () => Date;
   /** Deletions above this count (or half the files) pause for confirmation. Default 200. */
   massDeleteLimit?: number;
+  /**
+   * Runs a change to one file after the app's own pending changes to it
+   * (e.g. `(path, fn) => vault.withFile(path, fn)`), so sync never writes in
+   * the middle of the app saving the same note (E6).
+   */
+  fileLock?: <T>(path: string, fn: () => Promise<T>) => Promise<T>;
 }
 
 const STATE_DIR = ".appreader/sync";
@@ -106,12 +114,14 @@ export class SyncEngine {
   private readonly lock: <T>(fn: () => Promise<T>) => Promise<T>;
   private readonly now: () => Date;
   private readonly massLimit: number;
+  private readonly fileLock: <T>(path: string, fn: () => Promise<T>) => Promise<T>;
 
   constructor(
     private readonly fs: VaultFS,
     private readonly client: SyncClient,
     opts: SyncEngineOptions = {},
   ) {
+    this.fileLock = opts.fileLock ?? ((_p, fn) => fn());
     this.lock = opts.lock ?? ((fn) => fn());
     this.now = opts.now ?? (() => new Date());
     this.massLimit = opts.massDeleteLimit ?? 200;
@@ -135,7 +145,7 @@ export class SyncEngine {
         this.again = false;
         const confirm = this.confirmNext;
         this.confirmNext = false;
-        result = await this.lock(() => new Run(this.fs, this.client, this.now, this.massLimit, confirm, () => (this.again = true)).execute());
+        result = await this.lock(() => new Run(this.fs, this.client, this.now, this.massLimit, confirm, () => (this.again = true), this.fileLock).execute());
         rounds++;
       } while (this.again && result.status === "done" && rounds < 5);
       return result;
@@ -158,7 +168,7 @@ class Run {
   private state: SyncState = freshState();
   private local = new Map<string, LocalFile>();
   private unsaved = 0;
-  private result: SyncResult = { status: "done", pulled: 0, pushed: 0, conflicts: [], skipped: [] };
+  private result: SyncResult = { status: "done", pulled: 0, pushed: 0, changed: [], conflicts: [], skipped: [] };
 
   constructor(
     private readonly fs: VaultFS,
@@ -167,6 +177,7 @@ class Run {
     private readonly massLimit: number,
     private readonly confirmDeletions: boolean,
     private readonly runAgain: () => void,
+    private readonly fileLock: <T>(path: string, fn: () => Promise<T>) => Promise<T>,
   ) {}
 
   async execute(): Promise<SyncResult> {
@@ -312,9 +323,14 @@ class Run {
         }
         if (base && base.hash === loc.hash) {
           // Only the server changed: delete here, unless it was just edited (E6).
-          if (!(await this.stillIs(path, loc.hash))) continue;
-          await this.fs.remove(path);
+          const removed = await this.fileLock(path, async () => {
+            if (!(await this.stillIs(path, loc.hash))) return false;
+            await this.fs.remove(path);
+            return true;
+          });
+          if (!removed) continue;
           this.local.delete(path);
+          this.result.changed.push(path);
           await this.dropBase(path);
           this.result.pulled++;
           return;
@@ -383,6 +399,7 @@ class Run {
       if (!(await this.stillIs(path, loc.hash))) continue;
       const copy = await this.freeName(path);
       await this.write(copy, oursBytes);
+      this.result.changed.push(copy);
       if (!(await this.replace(path, loc.hash, down.data))) continue;
       await this.setBase(path, down.rev, down.hash, theirs);
       this.result.conflicts.push(copy);
@@ -505,9 +522,13 @@ class Run {
 
   /** Writes a file only if it is still what we decided on (E6). */
   private async replace(path: string, expected: string | null, data: Uint8Array): Promise<boolean> {
-    if (!(await this.stillIs(path, expected))) return false;
-    await this.write(path, data);
-    return true;
+    const done = await this.fileLock(path, async () => {
+      if (!(await this.stillIs(path, expected))) return false;
+      await this.write(path, data);
+      return true;
+    });
+    if (done) this.result.changed.push(path);
+    return done;
   }
 
   private async write(path: string, data: Uint8Array): Promise<void> {
