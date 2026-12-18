@@ -3,7 +3,8 @@
 [SearXNG](https://github.com/searxng/searxng) is an open-source metasearch
 engine: it asks Google, Bing, DuckDuckGo, Wikipedia and others, and shows the
 merged results. AppReader's web version can show your own SearXNG inside its
-side panel (planned feature; see `DESIGN.md`, "Built-in web search").
+side panel: press **Search internet**, then ⚙, choose SearXNG and enter its address.
+(The desktop app can show Google and others directly; SearXNG is optional there.)
 
 ## Start it (Docker)
 

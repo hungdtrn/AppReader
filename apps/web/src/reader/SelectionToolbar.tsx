@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 export { HIGHLIGHT_COLORS, type HighlightColor };
 
-export type SelectionAction = { type: "highlight"; color: HighlightColor } | { type: "ask" } | { type: "search" } | { type: "copy" };
+export type SelectionAction = { type: "highlight"; color: HighlightColor } | { type: "ask" } | { type: "search" } | { type: "web" } | { type: "copy" };
 
 /** Text selected in the book, with its position on screen. */
 export interface BookSelection {
@@ -28,7 +28,7 @@ const GAP = 10;
 /**
  * Small toolbar shown above the selected text (below it near the top of the
  * screen). Keyboard shortcuts are handled by the reader: H highlight,
- * 1–4 colour, A ask, S search.
+ * 1–4 colour, A ask, S search, W search the internet.
  */
 export function SelectionToolbar({ selection, onAction }: Props) {
   const ref = useRef<HTMLDivElement>(null);
@@ -74,6 +74,11 @@ export function SelectionToolbar({ selection, onAction }: Props) {
       Search
     </button>
   );
+  const web = (
+    <button key="web" type="button" className="sel-web" title="Search the internet for this (W)" onClick={() => onAction({ type: "web" })}>
+      Web
+    </button>
+  );
   const copy = (
     <button key="copy" type="button" title="Copy with source" onClick={() => onAction({ type: "copy" })}>
       Copy
@@ -90,7 +95,7 @@ export function SelectionToolbar({ selection, onAction }: Props) {
       // Keep the selection in the book when the toolbar is clicked.
       onMouseDown={(e) => e.preventDefault()}
     >
-      {singleWord ? [search, ask, colors, copy] : [colors, ask, search, copy]}
+      {singleWord ? [search, web, ask, colors, copy] : [colors, ask, search, web, copy]}
     </div>
   );
 }

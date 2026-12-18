@@ -6,7 +6,7 @@
  *
  * Used as a <meta> tag in the web build (vite.config.ts) and as the window
  * policy of the desktop app (apps/desktop/src-tauri/tauri.conf.json — keep
- * them in sync).
+ * them in sync, except frame-src: the desktop app never frames web pages).
  */
 export const CSP = [
   "default-src 'self'",
@@ -17,7 +17,10 @@ export const CSP = [
   "img-src 'self' blob: data:",
   "font-src 'self' blob: data:",
   "media-src 'self' blob: data:",
-  "frame-src 'self' blob:",
+  // Book pages are blob: frames. Web pages are for Search internet in the web
+  // version (your SearXNG, shown in a sandboxed iframe). The desktop app shows
+  // web pages in a separate browser view, not a frame.
+  "frame-src 'self' blob: https: http:",
   // https: and localhost are for the AI provider you choose (e.g. a local Ollama).
   "connect-src 'self' blob: data: https: http://localhost:* http://127.0.0.1:*",
   "object-src 'none'",

@@ -243,12 +243,15 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 6. Ask/Search box: chat with citations, scope, saving to a note. ✅
    Also built: **Ask AI with the web** (Claude's web search tool, answers cite web pages inline). Currently labelled "Search internet"; it becomes "Ask AI with web" when the built-in search below lands.
 
-## Next (planned)
+## After v1: built-in web search (done)
 
-**Built-in web search** ("Search internet" means a real search page, not an AI):
-- **Desktop:** a Web view in the side panel, beside the book: a real browser view (Tauri child webview) showing your chosen search engine (Google, DuckDuckGo, Bing, or any address with `%s` for the words). Back, forward, address, and a button back to the chat. Links you click open in the same view. Websites there get no access to the vault or app commands (Tauri capabilities stay limited to the app's own pages), with a test that checks it. Tauri marks several webviews in one window as unstable: confirm before building, and fall back to a separate search window if needed.
-- **Web version:** ordinary iframes of Google, DuckDuckGo or Bing are refused by those sites, and Google's embeddable Programmable Search can no longer search the whole web for new engines (since Jan 2026). So: an optional **SearXNG address** setting. When set, its search page appears in the panel; when not, searches open in a new browser tab. Clicked results that refuse framing open in a new tab (or later, as a readable article).
-- Tested on 2026-12-18 with the official SearXNG container: it sends no X-Frame-Options or frame-ancestors header by default, so it shows in an iframe, and searching inside the frame works. Setup: `docs/searxng.md`.
+"Search internet" means a real search page, not an AI. The panel's **Search internet** button (and **Web**, or `W`, on selected text) switches the panel to a web page; **← Chat** goes back. The AI version is a separate button, **Ask AI with web**.
+- **Desktop:** a real browser view (a Tauri child webview, `apps/desktop/src-tauri/src/web.rs`; needs Tauri's `unstable` feature) placed exactly over the panel's web area, with back, forward, reload and an address/search bar. Engines: Google (default), DuckDuckGo, Bing, SearXNG, or any address with `%s`. Links, including ones meant for a new tab, open in the same view. It hides when you go back to the chat, close the panel, open the engine settings or leave the book. The panel widens to 480px while it shows a page.
+- **Security:** websites in the view get no access to the app. No capability lists remote URLs, so every app command and plugin call from a web page is refused. The desktop tests load a page that tries `web_state` and reading a file, and check that both are refused.
+- **Web version:** only your own SearXNG (or a custom page that allows framing) can be shown, in a sandboxed iframe. It asks for the address the first time. Google, DuckDuckGo and Bing refuse to be framed, so with those the search opens in a new tab. Google's embeddable Programmable Search can no longer search the whole web for new engines (since Jan 2026).
+- Tested on 2026-12-18 with the official SearXNG container: it sends no X-Frame-Options or frame-ancestors header by default, so it shows in an iframe. Setup: `docs/searxng.md`.
+
+## Next (planned)
 
 **Reading comfort** (see "ways to avoid friction"; order to be chosen): reading settings (font, spacing, margins, themes, scroll or pages), word lookup and translation in place, footnote and link popups, focus mode and time left in chapter, typing straight into a highlight's note.
 

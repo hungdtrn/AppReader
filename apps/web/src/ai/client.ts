@@ -27,7 +27,7 @@ export class AskError extends Error {}
 /** Sends the conversation (the last user turn holds the sources) and streams the answer. */
 export async function streamAnswer(settings: AiSettings, turns: AskTurn[], h: StreamHandlers): Promise<void> {
   if (settings.provider === "anthropic") return streamClaude(settings, turns, h);
-  if (h.web) throw new AskError("Search internet needs Claude. Choose Claude (Anthropic API key) in AI settings.");
+  if (h.web) throw new AskError("Ask AI with web needs Claude. Choose Claude (Anthropic API key) in AI settings.");
   return streamOpenAI(settings, turns, h);
 }
 

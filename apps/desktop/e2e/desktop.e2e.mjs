@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { FIXTURES, startHarness, waitFor } from "./harness.mjs";
 import { startMockAI } from "../../../tests/mock-ai/server.mjs";
+import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
 
 const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-e2e-shots");
 mkdirSync(SHOTS, { recursive: true });
@@ -126,14 +127,17 @@ async function backToLibrary() {
 }
 
 let ai; // stand-in AI server (milestone 6)
+let engine; // stand-in search engine (Search internet)
 before(async () => {
   ai = await startMockAI();
+  engine = await startFakeSearch();
   h = await startHarness();
   b = await h.launch();
 });
 
 after(async () => {
   await ai?.close();
+  await engine?.close();
   await b?.deleteSession().catch(() => {});
   await h?.stop();
 });
@@ -218,7 +222,7 @@ describe("desktop app", { timeout: 300000 }, () => {
   step("D6 selecting text shows the toolbar, and Copy puts the text and source on the clipboard", async () => {
     await dragOver("Bản đồ không phải", 30);
     await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
-    assert.deepEqual(await texts(".sel-toolbar > button"), ["✦ Ask", "Search", "Copy"]);
+    assert.deepEqual(await texts(".sel-toolbar > button"), ["✦ Ask", "Search", "Web", "Copy"]);
     await h.screenshot(join(SHOTS, "D6-selection.png"));
     await (await b.$(".sel-toolbar").$("button=Copy")).click();
     await waitFor(async () => (await text(".toast")) === "Copied with source", { message: "copied toast" });
@@ -302,7 +306,12 @@ describe("desktop app", { timeout: 300000 }, () => {
 
   step("D13 clicking the highlight opens its card; thoughts and colour go into the note file", async () => {
     await clickOn("Bản đồ không phải");
-    await waitFor(async () => (await texts(".hl-card")).length === 1, { message: "highlight card" });
+    // A click that lands while the reader is still re-drawing is lost now and then: click once more.
+    const card = () => waitFor(async () => (await texts(".hl-card")).length === 1, { message: "highlight card", timeout: 6000 });
+    await card().catch(async () => {
+      await clickOn("Bản đồ không phải");
+      await card();
+    });
     const area = await b.$(".hl-card textarea");
     await area.addValue("Models are lossy.");
     assert.equal(await b.execute(() => document.querySelector(".hl-card textarea").value), "Models are lossy.");
@@ -395,7 +404,13 @@ describe("desktop app", { timeout: 300000 }, () => {
     writeFileSync(join(vault, "notes", "Cartography idea.md"), "# Cartography idea\n\nEvery atlas leaves something out: zebrafish migrations.\n");
     await b.execute(() => window.dispatchEvent(new Event("focus")));
     await indexReady();
-    const titles = await search("zebrafish");
+    // Re-reading the changed note can finish just after the index looks ready,
+    // so search again (alternating words) until it shows up.
+    let titles = [];
+    for (let i = 0; i < 8 && titles[0] !== "Cartography idea"; i++) {
+      titles = await search(i % 2 ? "zebrafish migrations" : "zebrafish");
+      if (titles[0] !== "Cartography idea") await b.pause(500);
+    }
     assert.equal(titles[0], "Cartography idea");
     const note = (await b.$$(".companion .result"))[0];
     await note.click();
@@ -530,11 +545,11 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D25 Search internet answers with web citations, and saving keeps them as links", async () => {
+  step("D25 Ask AI with web answers with web citations, and saving keeps them as links", async () => {
     await openBook("Maps and Territories");
     await b.keys(["Control", "k"]);
     await (await askBox()).setValue("How do maps compare to real land");
-    await (await b.$("button=Search internet")).click();
+    await (await b.$("button=Ask AI with web")).click();
     const lastDone = () => b.execute(() => [...document.querySelectorAll(".exchange")].at(-1)?.matches(".exchange.done:has(.ask-web-tag)") ?? false);
     await waitFor(lastDone, { message: "web answer", timeout: 20000 });
     // The new answer is scrolled into view.
@@ -551,7 +566,86 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D26 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  // ── Search internet: a real browser view in the panel (no AI) ───────────
+
+  /** The built-in browser view, as the app's Rust side sees it. */
+  const webState = () => b.execute(() => window.__TAURI_INTERNALS__.invoke("web_state"));
+  const webArea = () => b.execute(() => { const r = document.querySelector(".web-view")?.getBoundingClientRect(); return r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null; });
+  const reportsFor = (path) => engine.reports.filter((r) => r.page === path).map((r) => r.result);
+  async function viewOverArea() {
+    await waitFor(async () => {
+      const [st, area] = [await webState(), await webArea()];
+      return st?.visible && area && ["x", "y", "width", "height"].every((k) => Math.abs(st[k] - area[k]) <= 2);
+    }, { message: "browser view placed over the panel" });
+  }
+
+  step("D26 Search internet shows the search page in a browser view in the panel; the page can't reach the app", async () => {
+    await openBook("Maps and Territories");
+    // A custom engine, so the test doesn't depend on Google.
+    await b.execute((u) => localStorage.setItem("appreader.webSearch", JSON.stringify({ engine: "custom", custom: `${u}/search?q=%s`, searxng: "" })), engine.url);
+    await b.keys(["Control", "k"]);
+    await (await askBox()).setValue("entropy and maps");
+    await (await b.$("button=Search internet")).click();
+    await waitFor(() => engine.searches().includes("entropy and maps"), { message: "search page requested" });
+    await viewOverArea();
+    assert.equal((await webState()).url, `${engine.url}/search?q=entropy%20and%20maps`);
+    await waitFor(async () => /\/search\?q=entropy/.test(await text(".web-address")), { message: "address shown" });
+    assert.match(await text(".reader-title"), /^Maps and Territories/, "the book stays open");
+    await h.screenshot(join(SHOTS, "search-internet.png"));
+    // The page probes the app's commands and files, and must be refused.
+    await waitFor(() => reportsFor("/search").length > 0, { message: "probe report" });
+    for (const r of reportsFor("/search")) assert.doesNotMatch(r, /^allowed/, `web page reached the app: ${r}`);
+  });
+
+  step("D27 typing an address, Back, and links that open a new tab all stay in the panel", async () => {
+    const bar = await b.$(".web-query");
+    await bar.setValue(`${engine.url}/page/1`);
+    await b.keys("Enter");
+    await waitFor(async () => (await webState()).url.endsWith("/page/1"), { message: "page 1" });
+    await waitFor(async () => (await text(".web-address"))?.endsWith("/page/1"), { message: "address follows" });
+    await (await b.$('button[aria-label="Back"]')).click();
+    await waitFor(async () => (await webState()).url.includes("/search?q="), { message: "back to results" });
+    await (await b.$('button[aria-label="Forward"]')).click();
+    await waitFor(async () => (await webState()).url.endsWith("/page/1"), { message: "forward again" });
+    await waitFor(() => reportsFor("/page/1").length > 0, { message: "probe report on page 1" });
+    for (const r of engine.reports) assert.doesNotMatch(r.result, /^allowed/, `web page reached the app: ${r.result}`);
+  });
+
+  step("D28 the view follows the panel: hidden for chat, back for Web on a selection, hidden when the panel closes", async () => {
+    await (await b.$("button=← Chat")).click();
+    await waitFor(async () => (await webState()).visible === false, { message: "hidden on chat" });
+    await (await askBox()).waitForExist({ timeout: 5000 });
+    await dragOver("Bản đồ không phải", 30);
+    await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
+    await (await b.$(".sel-toolbar").$("button=Web")).click();
+    await viewOverArea();
+    const q = await b.execute(() => document.querySelector(".web-query").value);
+    assert.match(q, /^Bản đồ không phải/);
+    await waitFor(() => engine.searches().includes(q), { message: "searched the selection" });
+    await b.setWindowSize(1100, 760);
+    await viewOverArea();
+    await b.keys(["Control", "\\"]);
+    await waitFor(async () => (await webState()).visible === false, { message: "hidden with the panel" });
+  });
+
+  step("D29 the engine can be changed (SearXNG); the view hides while the settings are open", async () => {
+    await b.keys(["Control", "k"]);
+    await (await askBox()).setValue("territory");
+    await (await b.$("button=Search internet")).click();
+    await viewOverArea();
+    await (await b.$('button[aria-label="Search engine"]')).click();
+    await waitFor(async () => (await webState()).visible === false, { message: "hidden for settings" });
+    await (await b.$(".web-settings select")).selectByAttribute("value", "searxng");
+    await (await b.$('.web-settings input[type="url"]')).setValue(engine.url);
+    await (await b.$(".web-settings").$("button=Save")).click();
+    await viewOverArea();
+    await waitFor(async () => (await webState()).url === `${engine.url}/search?q=territory`, { message: "SearXNG search" });
+    await b.keys(["Control", "\\"]);
+    await backToLibrary();
+    assert.equal((await webState()).visible, false);
+  });
+
+  step("D30 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

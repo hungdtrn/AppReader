@@ -12,6 +12,7 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { startMockAI } from "../../../tests/mock-ai/server.mjs";
+import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(here, "../../../tests/fixtures");
@@ -22,6 +23,7 @@ mkdirSync(SHOTS, { recursive: true });
 
 let server;
 let ai; // stand-in AI server (milestone 6)
+let engine; // stand-in search engine (Search internet)
 let browser;
 let page;
 const problems = []; // page errors and CSP violations
@@ -132,7 +134,12 @@ async function clickInBook(startsWith) {
 }
 
 before(async () => {
+  // The desktop build writes dist/ without the CSP tag (Tauri sets it), and
+  // these tests must run against the web build.
+  const html = readFileSync(resolve(here, "../dist/index.html"), "utf8");
+  if (!html.includes('http-equiv="Content-Security-Policy"')) throw new Error("dist/ is not a web build (no CSP tag; was it built by the desktop app?). Run: pnpm --filter @appreader/web build");
   ai = await startMockAI();
+  engine = await startFakeSearch();
   server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], {
     cwd: resolve(here, ".."),
     stdio: "ignore",
@@ -165,6 +172,7 @@ before(async () => {
 
 after(async () => {
   await ai?.close();
+  await engine?.close();
   await browser?.close();
   if (server) process.kill(-server.pid);
 });
@@ -230,7 +238,7 @@ describe("web app", { timeout: 180000 }, () => {
 
   step("W4 selection toolbar: Copy with source, single word puts Search first, Escape closes", async () => {
     await selectInBook(30);
-    assert.deepEqual(await page.locator(".sel-toolbar > button").allTextContents(), ["✦ Ask", "Search", "Copy"]);
+    assert.deepEqual(await page.locator(".sel-toolbar > button").allTextContents(), ["✦ Ask", "Search", "Web", "Copy"]);
     await page.locator(".sel-toolbar button", { hasText: "Copy" }).click();
     await page.getByText("Copied with source").waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Bản đồ không phải là lãnh thổ.\n— Maps and Territories, Chương 3: Bản đồ và lãnh thổ");
@@ -813,15 +821,15 @@ describe("web app", { timeout: 180000 }, () => {
     await backToLibrary();
   });
 
-  // ── Search internet ───────────────────────────────────────────────────
+  // ── Ask AI with web ───────────────────────────────────────────────────
 
-  step("W35 Search internet answers in the conversation, citing web pages after the book's passages", async () => {
+  step("W35 Ask AI with web answers in the conversation, citing web pages after the book's passages", async () => {
     await openBook("Maps and Territories");
     await page.keyboard.press("Control+k");
     await aiSettings({ provider: "anthropic", key: "test-key" });
     await page.getByRole("button", { name: "New conversation" }).click().catch(() => {});
     await box().fill("How do maps compare to real land");
-    await page.getByRole("button", { name: "Search internet" }).click();
+    await page.getByRole("button", { name: "Ask AI with web" }).click();
     await page.locator(".ask-searching").waitFor({ timeout: 5000 });
     await waitAnswered(1);
     const req = lastRequest();
@@ -859,7 +867,7 @@ describe("web app", { timeout: 180000 }, () => {
   step("W37 a long web search that pauses is resumed, and the answer completes", async () => {
     const before = ai.requests.length;
     await box().fill("PAUSE maps and land");
-    await page.getByRole("button", { name: "Search internet" }).click();
+    await page.getByRole("button", { name: "Ask AI with web" }).click();
     await waitAnswered(2);
     assert.equal(ai.requests.length, before + 2, "paused once, then resumed");
     const resumed = ai.requests.at(-1).body.messages.at(-1);
@@ -868,21 +876,116 @@ describe("web app", { timeout: 180000 }, () => {
     assert.match(await page.locator(".exchange").last().locator(".ask-a").textContent(), /Smaller scales leave out more \d+\./);
   });
 
-  step("W38 web search errors are explained, and Search internet needs Claude", async () => {
+  step("W38 web search errors are explained, and Ask AI with web needs Claude", async () => {
     await box().fill("WEB ERROR maps");
-    await page.getByRole("button", { name: "Search internet" }).click();
+    await page.getByRole("button", { name: "Ask AI with web" }).click();
     await waitAnswered(3);
     assert.match(await page.locator(".exchange").last().locator(".ask-a").textContent(), /\[Web search failed: unavailable\.\]/);
     await aiSettings({ provider: "openai", key: "", url: `${ai.url}/v1`, model: "llama3.1" });
     const before = ai.requests.length;
     await box().fill("Anything on the web");
-    await page.getByRole("button", { name: "Search internet" }).click();
+    await page.getByRole("button", { name: "Ask AI with web" }).click();
     await waitAnswered(4);
-    assert.match(await page.locator(".exchange").last().locator(".ask-error").textContent(), /Search internet needs Claude/);
+    assert.match(await page.locator(".exchange").last().locator(".ask-error").textContent(), /Ask AI with web needs Claude/);
     assert.equal(ai.requests.length, before, "nothing sent");
     const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*401/.test(p));
     assert.equal(unexpected.length, 0, unexpected.join("\n"));
     await page.keyboard.press("Control+Backslash");
     await backToLibrary();
   });
+
+  // ── Search internet (a real search page in the panel, no AI) ──────────
+
+  const waitFor = async (check, what, ms = 10000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      if (await check()) return;
+      if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+  const selected = () => bookFrame().evaluate(() => getSelection().toString().trim());
+  const webFrame = () => page.frames().find((f) => f.url().startsWith(engine.url));
+  const reportsFor = (path) => engine.reports.filter((r) => r.page === path).map((r) => r.result);
+
+  step("W39 Search internet asks for a SearXNG address first, then shows its page in the panel", async () => {
+    await openBook("Maps and Territories");
+    await page.keyboard.press("Control+k");
+    await box().fill("entropy and maps");
+    await page.getByRole("button", { name: "Search internet" }).click();
+    const settings = page.locator(".web-settings");
+    await settings.waitFor();
+    assert.equal(await settings.locator("select").inputValue(), "searxng");
+    assert.equal(await settings.getByRole("button", { name: "Save" }).isDisabled(), true, "no address yet");
+    await settings.getByLabel("SearXNG address").fill(engine.url);
+    await settings.getByRole("button", { name: "Save" }).click();
+    const frame = page.locator("iframe.web-frame");
+    await frame.waitFor();
+    assert.equal(await frame.getAttribute("src"), `${engine.url}/search?q=entropy%20and%20maps`);
+    assert.match(await frame.getAttribute("sandbox"), /allow-scripts/);
+    await waitFor(async () => (await webFrame()?.locator("h1").textContent().catch(() => null)) != null, "search page shown");
+    assert.equal(await webFrame().locator("h1").textContent(), "Results for entropy and maps");
+    assert.deepEqual(engine.searches(), ["entropy and maps"]);
+    assert.equal(await page.locator(".web-query").inputValue(), "entropy and maps");
+    // The page can't reach the app.
+    await waitFor(() => reportsFor("/search").length > 0, "probe report");
+    assert.deepEqual(reportsFor("/search"), ["no-ipc"]);
+    // Links work inside the panel.
+    await webFrame().locator("#r1").click();
+    await waitFor(() => webFrame()?.url().endsWith("/page/1"), "result opened in the panel");
+    assert.equal(await page.locator(".book-view").count(), 1, "the book is still open");
+  });
+
+  step("W40 searching again from the web bar, and ← Chat goes back to the conversation", async () => {
+    await page.locator(".web-query").fill("territory");
+    await page.keyboard.press("Enter");
+    await waitFor(() => engine.searches().includes("territory"), "second search");
+    assert.equal(await page.locator("iframe.web-frame").getAttribute("src"), `${engine.url}/search?q=territory`);
+    await page.getByRole("button", { name: "← Chat" }).click();
+    await box().waitFor();
+    assert.equal(await page.locator("iframe.web-frame").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Ask AI with web" }).count(), 1);
+  });
+
+  step("W41 selecting text and pressing Web (or W) searches the internet for it", async () => {
+    await selectInBook(20);
+    const text = await selected();
+    await page.locator(".sel-toolbar").getByRole("button", { name: "Web" }).click();
+    await waitFor(() => engine.searches().includes(text), "searched the selection");
+    assert.equal(await page.locator(".web-query").inputValue(), text);
+    await page.getByRole("button", { name: "← Chat" }).click();
+    await selectInBook(12);
+    const again = await selected();
+    await page.keyboard.press("w");
+    await waitFor(() => engine.searches().includes(again), "W key searched");
+    await page.getByRole("button", { name: "← Chat" }).click();
+  });
+
+  step("W42 Google can't be framed in the web version, so it opens in a new tab", async () => {
+    await page.context().route("https://www.google.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<h1>google</h1>" }));
+    await box().fill("maps");
+    await page.getByRole("button", { name: "Search internet" }).click();
+    await page.getByRole("button", { name: "Search engine" }).click();
+    const settings = page.locator(".web-settings");
+    await settings.locator("select").selectOption("google");
+    await settings.locator(".hint").waitFor();
+    const popup = page.waitForEvent("popup");
+    await settings.getByRole("button", { name: "Save" }).click();
+    const tab = await popup;
+    assert.equal(tab.url(), "https://www.google.com/search?q=maps");
+    await tab.close();
+    await page.locator(".web-tab-note").waitFor();
+    assert.equal(await page.locator("iframe.web-frame").count(), 0);
+    // Back to SearXNG for the rest.
+    await page.getByRole("button", { name: "Search engine" }).click();
+    await settings.locator("select").selectOption("searxng");
+    await settings.getByRole("button", { name: "Save" }).click();
+    await page.locator("iframe.web-frame").waitFor();
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*401/.test(p));
+    assert.equal(unexpected.length, 0, unexpected.join("\n"));
+    await page.getByRole("button", { name: "← Chat" }).click();
+    await page.keyboard.press("Control+Backslash");
+    await backToLibrary();
+  });
+
 });

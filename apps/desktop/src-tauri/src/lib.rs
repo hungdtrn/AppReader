@@ -1,4 +1,7 @@
-/// Desktop shell: the UI is the web app (apps/web); this adds native file access.
+/// Desktop shell: the UI is the web app (apps/web); this adds native file access
+/// and the built-in web search view.
+mod web;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -9,6 +12,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
         .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![web::web_open, web::web_place, web::web_hide, web::web_go, web::web_state])
         .run(tauri::generate_context!())
         .expect("error while running AppReader");
 }

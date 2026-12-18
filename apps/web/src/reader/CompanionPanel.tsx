@@ -6,6 +6,7 @@ import { AskThread, type Exchange } from "./AskThread";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { ModelProgress, SearchService } from "../search/search-service";
 import { RelatedList } from "./RelatedList";
+import { WebPane } from "./WebPane";
 
 const lastSearch: { query: string; scope: "book" | "all" } = { query: "", scope: "all" };
 
@@ -16,6 +17,8 @@ export interface CompanionHandle {
   search(query: string): void;
   /** Focuses the box to ask about a passage (e.g. selected text). */
   askAbout(text: string): void;
+  /** Searches the internet in the panel (a real search page, no AI). */
+  searchWeb(query: string): void;
   focus(): void;
 }
 
@@ -152,6 +155,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
     });
   const [about, setAbout] = useState<string | null>(null);
   const [settings, setSettings] = useState<AiSettings | null>(loadAiSettings);
+  const [webQuery, setWebQuery] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const pendingQuestion = useRef<{ q: string; web: boolean } | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -245,18 +249,37 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
 
   useImperativeHandle(ref, () => ({
     askAbout(text: string) {
+      setWebQuery(null);
       setAbout(text);
       input.current?.focus();
     },
     search(q: string) {
+      setWebQuery(null);
       setQuery(q);
       input.current?.focus();
+    },
+    searchWeb(q: string) {
+      setWebQuery(q);
     },
     focus() {
       input.current?.focus();
       input.current?.select();
     },
   }));
+
+  if (webQuery !== null) {
+    return (
+      <aside className="companion web-mode" aria-label="Search the internet">
+        <div className="companion-head">
+          <strong>Search internet</strong>
+          <button type="button" className="link" onClick={onClose} aria-label="Close panel" title="Close (Ctrl+\)">
+            ✕
+          </button>
+        </div>
+        <WebPane query={webQuery} onBack={() => setWebQuery(null)} />
+      </aside>
+    );
+  }
 
   return (
     <aside className="companion" aria-label="Search and ask">
@@ -313,7 +336,16 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
           className="ask-button web-button"
           disabled={!query.trim()}
           onClick={() => void ask(query.replace(/^[?/]/, ""), settings, true)}
-          title="Ask with a web search; the answer cites the pages it used (needs Claude)"
+          title="The AI searches the web and answers, citing the pages it used (needs Claude)"
+        >
+          Ask AI with web
+        </button>
+        <button
+          type="button"
+          className="ask-button search-web-button"
+          disabled={!query.trim()}
+          onClick={() => setWebQuery(query.replace(/^[?/]/, "").trim())}
+          title="Search the internet here in the panel (no AI)"
         >
           Search internet
         </button>

@@ -901,3 +901,53 @@ button.danger { color: #b42318; }
 .cite-url { margin: 4px 0 0; font-size: 12px; color: var(--muted); word-break: break-all; }
 /* The box gets the full width; Ask and Search internet sit on the row below. */
 .companion-box input { flex: 1 1 100%; }
+
+/* Search internet: a real search page in the panel (wider, so pages fit) */
+:root:has(.companion.web-mode) { --panel-w: min(480px, 45vw); }
+.web-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.web-toolbar { display: flex; align-items: center; gap: 4px; padding: 4px 10px; }
+.web-toolbar .link { font-size: 15px; padding: 2px 5px; }
+.web-toolbar .web-chat { font-size: 13px; white-space: nowrap; }
+.web-query {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+.web-address {
+  padding: 0 14px 4px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 14px;
+}
+.web-view, .web-frame { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid var(--border); background: #fff; }
+.web-tab-note { padding: 8px 14px; font-size: 13px; color: var(--muted); }
+.web-settings {
+  margin: 4px 14px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.web-settings label { display: flex; flex-direction: column; gap: 3px; }
+.web-settings .hint { margin: 0; color: var(--muted); font-size: 12px; }
+.web-settings input, .web-settings select {
+  font: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: inherit;
+}
+.web-settings .row { display: flex; gap: 8px; }

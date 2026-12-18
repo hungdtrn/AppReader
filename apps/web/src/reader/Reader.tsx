@@ -298,6 +298,16 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
     [showPanel],
   );
 
+  const pendingWeb = useRef<string | null>(null);
+  const searchWeb = useCallback(
+    (q: string) => {
+      if (panelRef.current) panelRef.current.searchWeb(q);
+      else pendingWeb.current = q;
+      showPanel(true);
+    },
+    [showPanel],
+  );
+
   const pendingAsk = useRef<string | null>(null);
   const askAbout = useCallback(
     (text: string) => {
@@ -316,6 +326,10 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
     if (panelOpen && pendingSearch.current !== null && panelRef.current) {
       panelRef.current.search(pendingSearch.current);
       pendingSearch.current = null;
+    }
+    if (panelOpen && pendingWeb.current !== null && panelRef.current) {
+      panelRef.current.searchWeb(pendingWeb.current);
+      pendingWeb.current = null;
     }
   }, [panelOpen]);
 
@@ -362,10 +376,13 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         case "search":
           searchFor(sel.text);
           break;
+        case "web":
+          searchWeb(sel.text);
+          break;
       }
       clearSelection();
     },
-    [askAbout, clearSelection, createHighlight, searchFor, showToast],
+    [askAbout, clearSelection, createHighlight, searchFor, searchWeb, showToast],
   );
 
   // Ctrl+K on a closed panel: focus its box once it has opened.
@@ -407,6 +424,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         else if (colorIndex >= 0) runAction({ type: "highlight", color: HIGHLIGHT_COLORS[colorIndex] ?? "yellow" });
         else if (k === "a") runAction({ type: "ask" });
         else if (k === "s") runAction({ type: "search" });
+        else if (k === "w") runAction({ type: "web" });
         else if (k === "escape") clearSelection();
         else return;
         e.preventDefault();
