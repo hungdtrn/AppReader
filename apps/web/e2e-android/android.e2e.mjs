@@ -62,11 +62,22 @@ const within = (what, ms, p) =>
   Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out: ${what}`)), ms))]);
 
 async function launch() {
-  await shell(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
-  const pid = await waitFor("the app to start", async () => (await shell(`pidof ${PKG}`)).trim());
-  log(`app running, pid ${pid}`);
-  const webview = await within("the app's web view", 120_000, androidDevice.webView({ pkg: PKG }));
-  page = await within("the web view's page", 60_000, webview.page());
+  // A cold emulator can be slow to hand over the web view: try a few times.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await shell(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+      const pid = await waitFor("the app to start", async () => (await shell(`pidof ${PKG}`)).trim());
+      log(`app running, pid ${pid} (attempt ${attempt})`);
+      const webview = await within("the app's web view", 120_000, androidDevice.webView({ pkg: PKG }));
+      page = await within("the web view's page", 90_000, webview.page());
+      break;
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      log(`${e.message}; restarting the app`);
+      await shell(`am force-stop ${PKG}`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
   log(`connected to ${page.url()}`);
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
@@ -151,6 +162,8 @@ const step = (name, fn) =>
 
 before(async () => {
   log((await adb(["devices"])).toString().trim().replace(/\n/g, " | "));
+  await waitFor("Android to finish booting", async () => (await shell("getprop sys.boot_completed")).trim() === "1", 300_000);
+  await new Promise((r) => setTimeout(r, 10_000)); // let the first-boot work settle
   if (APK) {
     assert.ok(existsSync(APK), `APK exists: ${APK}`);
     await adb(["uninstall", PKG]).catch(() => {});

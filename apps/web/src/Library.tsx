@@ -32,7 +32,9 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault, onChanged]);
 
+  const scanFailed = useRef(false);
   const scan = async () => {
+    scanFailed.current = false;
     try {
       const { documents, adopted } = await vault.scanLibrary();
       setDocs(documents);
@@ -44,6 +46,7 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync,
       onChanged?.();
     } catch (e) {
       setDocs([]);
+      scanFailed.current = true;
       setMessage({ kind: "error", text: `Couldn’t read the vault: ${e instanceof Error ? e.message : e}` });
     }
   };
@@ -78,7 +81,8 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync,
     await scanning.current;
     await refresh();
     if (errors.length) setMessage({ kind: "error", text: errors.join("\n") });
-    else if (added) setMessage({ kind: "info", text: `Added ${added} book${added === 1 ? "" : "s"}.` });
+    // Don't hide a failure to read the vault behind "Added".
+    else if (added && !scanFailed.current) setMessage({ kind: "info", text: `Added ${added} book${added === 1 ? "" : "s"}.` });
   }
 
   function onDrop(e: DragEvent) {
