@@ -177,7 +177,12 @@ describe("browser extension", { timeout: 300000 }, () => {
   });
 
   step("E6 pages that aren't web pages can't be saved, and the popup says so", async () => {
-    const { page, id } = await openTab(`chrome-extension://${extId}/options.html`);
+    // A blank tab (the browser's own pages, the web store and other
+    // extensions' pages are the same: no http/https address to save). The
+    // extension isn't told such a tab's address at all.
+    const page = await ctx.newPage();
+    await page.goto("about:blank");
+    const id = await waitFor(() => sw.evaluate(async () => (await chrome.tabs.query({})).filter((t) => !/^https?:/.test(t.url ?? "")).at(-1)?.id), { message: "the blank tab" });
     const popup = await popupFor(id);
     await popup.getByText("This page can't be saved. Only web pages (http and https) can.").waitFor();
     await popup.close();
