@@ -31,6 +31,7 @@ let androidDevice;
 let page;
 let sync;
 const problems = [];
+const consoleLog = []; // every console message, printed when a step fails
 
 const run = promisify(execFile);
 const log = (m) => console.log(`[android ${new Date().toISOString().slice(11, 19)}] ${m}`);
@@ -68,7 +69,10 @@ async function launch() {
   page = await within("the web view's page", 60_000, webview.page());
   log(`connected to ${page.url()}`);
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
-  page.on("console", (m) => m.type() === "error" && !/favicon|ERR_FILE_NOT_FOUND/.test(m.text()) && problems.push(`console: ${m.text()}`));
+  page.on("console", (m) => {
+    consoleLog.push(`${m.type()}: ${m.text()}`);
+    if (m.type() === "error" && !/favicon|ERR_FILE_NOT_FOUND/.test(m.text())) problems.push(`console: ${m.text()}`);
+  });
   await page.waitForLoadState();
 }
 
@@ -126,7 +130,19 @@ const step = (name, fn) =>
       await fn();
     } catch (e) {
       const text = await page?.locator("body").innerText({ timeout: 3000 }).catch(() => "(no page)");
-      log(`${name} failed. Screen text:\n${text}\nPage problems: ${JSON.stringify(problems)}`);
+      // Can the reader library load at all? (Module files and their types.)
+      const probe = await page
+        ?.evaluate(async () => {
+          const out = [];
+          for (const f of ["foliate-js/view.js", "foliate-js/epub.js", "foliate-js/vendor/zip.js"]) {
+            const r = await fetch(new URL(f, document.baseURI)).catch((e) => ({ status: String(e), headers: new Headers() }));
+            out.push(`${f}: ${r.status} ${r.headers.get("content-type")}`);
+          }
+          out.push(await import(new URL("foliate-js/view.js", document.baseURI).href).then(() => "view.js imports", (e) => `view.js import fails: ${e}`));
+          return out.join("; ");
+        })
+        .catch((e) => `probe failed: ${e.message}`);
+      log(`${name} failed. Screen text:\n${text}\nPage problems: ${JSON.stringify(problems)}\nConsole:\n${consoleLog.slice(-30).join("\n")}\nProbe: ${probe}`);
       await mkdir(SHOTS, { recursive: true });
       await device.screenshot({ path: join(SHOTS, `${name.replace(/[^\w]+/g, "-")}.png`) }).catch(() => {});
       throw e;
