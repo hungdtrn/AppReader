@@ -295,6 +295,41 @@ Design, protocol and every edge case: [SYNC.md](SYNC.md).
 
 Moved to v3: the Obsidian-like notes workspace (notes view, editor, backlinks, graph), the "Today" review, web articles.
 
+## v3: read later
+
+Save web pages to read later, like Raindrop or Pocket, and read them like a
+book: highlights, notes, related notes, Ask.
+
+- **A saved page is a Document** with `format: html`: `documents/<title>.html`
+  is a self-contained clean copy (pictures inside as data URLs, no scripts),
+  and `books/<title>.md` its note, with `url`, `site`, `excerpt`, `minutes`,
+  `status: unread | archived`, `tags` and `saved`. Obsidian sees the same
+  note as for a book.
+- **Cleaning** uses Mozilla's Readability (as Firefox's reader view), then an
+  allow-list of tags and attributes. Addresses are normalised (tracking
+  parameters and `#…` dropped), so the same page is never saved twice.
+- **Who downloads the page:** the browser extension sends the page as shown
+  (pages behind a sign-in work); otherwise the sync server downloads it
+  (`POST /api/articles`), or the desktop and phone apps do when no server is
+  connected. The web version can't download other sites' pages (browsers
+  don't allow it) and says so.
+
+1. **Saving pages** (done): `packages/core/src/article.ts` (extract, clean,
+   pictures, save), the server's `/api/articles`, tested with a stand-in
+   website (`tests/fake-web`).
+2. **Articles in the apps** (done): saved pages open in the reader (contents
+   from their headings, highlights, search, Ask); the library has **All,
+   Books, Read later, Archive**; **Archive** in the reader; **Add link** in the
+   library. Desktop, web, phone-size and Android end-to-end tests.
+3. **Browser extension** (done): `apps/extension`, Manifest V3 for Chromium
+   browsers and Firefox. Toolbar popup with tags and "already saved", right-
+   click Save page / Save link, Alt+Shift+S, options page to connect with the
+   admin key. End-to-end tests load it into Chromium with a real server.
+   Releases attach zips; not in the stores yet ([EXTENSION.md](EXTENSION.md)).
+
+Still later: the Obsidian-like notes workspace, the "Today" review,
+highlighting on live web pages from the extension, and store listings.
+
 ## Prior art
 
 - **ReadAny** (GPL-3.0): reference for hybrid RAG, the reading agent and sync. Its ideas are borrowed, but no code is copied.

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AppReader extension options</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="options">
+    <header><img src="icons/32.png" alt="" width="24" height="24" /><h1>AppReader</h1></header>
+    <p class="muted">
+      Saves web pages to your AppReader library, to read later, through your own AppReader sync server. Pages are saved as clean articles with their
+      pictures, and arrive in the app's <em>Read later</em> list on all your devices.
+    </p>
+    <section id="connected" hidden>
+      <p>Connected to <strong id="server-name"></strong>.</p>
+      <button id="disconnect" type="button">Disconnect</button>
+    </section>
+    <form id="connect" hidden>
+      <label>Sync server address<input id="server" type="url" placeholder="http://192.168.1.20:8787" required autocomplete="url" /></label>
+      <label>Admin key (or a device key)<input id="key" type="password" placeholder="ar_admin_…" required autocomplete="off" /></label>
+      <p class="hint muted">The admin key adds this browser as a device; only the device's own key is kept. You can remove it later on the server.</p>
+      <p id="error" class="error" role="alert" hidden></p>
+      <button class="primary" type="submit">Connect</button>
+    </form>
+    <section class="muted small">
+      <h2>How to save</h2>
+      <ul>
+        <li>Click the AppReader button in the toolbar.</li>
+        <li>Right-click a page or a link → <em>Save page / Save link to AppReader</em>.</li>
+        <li>Press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> on a page.</li>
+      </ul>
+    </section>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

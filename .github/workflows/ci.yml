@@ -51,6 +51,27 @@ jobs:
           name: web-e2e-screenshots
           path: ${{ runner.temp }}/shots
 
+  # The browser extension in Chromium, saving to a real sync server.
+  extension-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @appreader/extension exec playwright install --with-deps chromium
+      - run: pnpm --filter @appreader/server build
+      - run: pnpm --filter @appreader/extension e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-e2e-screenshots
+          path: /tmp/appreader-e2e-shots
+
   # The real desktop app on Linux: real folder dialog, real file access.
   desktop-e2e:
     runs-on: ubuntu-22.04

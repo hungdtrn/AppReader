@@ -139,6 +139,31 @@ jobs:
           mv AppReader_android.apk "AppReader_${version}_android.apk"
           gh release upload "$TAG" "AppReader_${version}_android.apk" --clobber
 
+  # The browser extension: a zip for Chrome/Edge/Brave (load unpacked, or
+  # upload to the Chrome Web Store) and one for Firefox (addons.mozilla.org).
+  extension:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @appreader/extension build
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
+        run: |
+          version=$(node -p "require('./apps/extension/package.json').version")
+          (cd apps/extension/dist/chrome && zip -qr "$GITHUB_WORKSPACE/AppReader_extension_${version}_chrome.zip" .)
+          (cd apps/extension/dist/firefox && zip -qr "$GITHUB_WORKSPACE/AppReader_extension_${version}_firefox.zip" .)
+          gh release upload "$TAG" AppReader_extension_*.zip --clobber
+
   # The sync server's Docker image, for PCs and servers (amd64) and Raspberry
   # Pi / most NAS boxes (arm64): ghcr.io/<owner>/appreader-sync. In a private
   # repository the image is private too: `docker login ghcr.io` to pull it.
