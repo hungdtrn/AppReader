@@ -16,7 +16,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { _android as android } from "playwright";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { startSyncServer } from "../../../tests/sync-server/start.mjs";
@@ -27,7 +27,7 @@ const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-android-e
 const PKG = "dev.appreader.app";
 const APK = process.env.APK;
 
-let browser;
+let androidDevice;
 let page;
 let sync;
 const problems = [];
@@ -56,19 +56,16 @@ const device = {
   screenshot: async ({ path }) => writeFile(path, await adb(["exec-out", "screencap", "-p"])),
 };
 
-let port = 9333;
+/** Fails with `what` after `ms` instead of hanging the job. */
+const within = (what, ms, p) =>
+  Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out: ${what}`)), ms))]);
+
 async function launch() {
   await shell(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
   const pid = await waitFor("the app to start", async () => (await shell(`pidof ${PKG}`)).trim());
   log(`app running, pid ${pid}`);
-  const socket = `webview_devtools_remote_${pid}`;
-  await waitFor("the app's web view", async () => (await shell("cat /proc/net/unix")).includes(socket));
-  port += 1;
-  await adb(["forward", `tcp:${port}`, `localabstract:${socket}`]);
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 60_000 });
-  page = await waitFor("the app's page", async () =>
-    browser.contexts().flatMap((c) => c.pages()).find((p) => !p.url().startsWith("about:")),
-  );
+  const webview = await within("the app's web view", 120_000, androidDevice.webView({ pkg: PKG }));
+  page = await within("the web view's page", 60_000, webview.page());
   log(`connected to ${page.url()}`);
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && !/favicon|ERR_FILE_NOT_FOUND/.test(m.text()) && problems.push(`console: ${m.text()}`));
@@ -76,7 +73,6 @@ async function launch() {
 }
 
 async function stop() {
-  await browser?.close().catch(() => {});
   await shell(`am force-stop ${PKG}`);
   await new Promise((r) => setTimeout(r, 1500));
 }
@@ -143,6 +139,11 @@ before(async () => {
     log("installing the APK");
     await adb(["install", "-r", APK], 300_000);
   }
+  // Attaching to the app's web view needs no on-device driver (that's only
+  // for tapping native Android controls).
+  [androidDevice] = await within("Playwright to see the emulator", 60_000, android.devices({ omitDriverInstall: true }));
+  assert.ok(androidDevice, "Playwright sees the emulator");
+  log(`Playwright sees ${androidDevice.model()}`);
   // Reachable from the emulator as 10.0.2.2.
   sync = await startSyncServer({ host: "0.0.0.0" });
   log(`sync server at ${sync.url}`);
@@ -152,6 +153,7 @@ before(async () => {
 after(async () => {
   await stop().catch(() => {});
   await sync?.stop();
+  await androidDevice?.close().catch(() => {});
 });
 
 describe("Android app", { timeout: 600_000 }, () => {
