@@ -140,7 +140,12 @@ before(async () => {
   b = await h.launch();
 });
 
+// Stopped in after() too: if a sync step fails, a running server would keep
+// the test process alive.
+let sync;
+
 after(async () => {
+  await sync?.stop().catch(() => {});
   await ai?.close();
   await engine?.close();
   await dictionary?.close();
@@ -866,7 +871,6 @@ describe("desktop app", { timeout: 300000 }, () => {
   });
 
   // ── v2: sync ─────────────────────────────────────────────────────────
-  let sync;
   const serverFile = (...p) => readFileSync(join(sync.vaultDir, ...p), "utf8");
 
   /** Fills a form field by its label (the WebKit driver drops repeated letters when typing). */
@@ -914,5 +918,6 @@ describe("desktop app", { timeout: 300000 }, () => {
     await b.keys(["Escape"]);
     await h.screenshot(join(SHOTS, "sync.png"));
     await sync.stop();
+    sync = undefined;
   });
 });

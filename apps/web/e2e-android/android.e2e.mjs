@@ -69,7 +69,8 @@ async function launch() {
       const pid = await waitFor("the app to start", async () => (await shell(`pidof ${PKG}`)).trim());
       log(`app running, pid ${pid} (attempt ${attempt})`);
       const webview = await within("the app's web view", 120_000, androidDevice.webView({ pkg: PKG }));
-      page = await within("the web view's page", 90_000, webview.page());
+      // The web view can be attached before its page exists: ask until it does.
+      page = await waitFor("the web view's page", () => within("webview.page()", 20_000, webview.page()), 90_000);
       break;
     } catch (e) {
       if (attempt >= 3) throw e;
