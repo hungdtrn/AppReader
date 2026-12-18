@@ -125,6 +125,8 @@ const step = (name, fn) =>
     try {
       await fn();
     } catch (e) {
+      const text = await page?.locator("body").innerText({ timeout: 3000 }).catch(() => "(no page)");
+      log(`${name} failed. Screen text:\n${text}\nPage problems: ${JSON.stringify(problems)}`);
       await mkdir(SHOTS, { recursive: true });
       await device.screenshot({ path: join(SHOTS, `${name.replace(/[^\w]+/g, "-")}.png`) }).catch(() => {});
       throw e;
@@ -177,7 +179,7 @@ describe("Android app", { timeout: 600_000 }, () => {
   });
 
   step("A3 opens the book and shows its text", async () => {
-    await page.locator(".book", { hasText: "Maps and Territories" }).tap();
+    await page.locator(".book", { hasText: "Maps and Territories" }).click();
     await page.locator(".reader-status").waitFor({ state: "detached", timeout: 60_000 });
     await eventually(async () => /map is not the territory/i.test((await bookFrame()?.textContent("body")) ?? ""), "book text rendered");
     const view = await page.locator(".book-view").boundingBox();
@@ -198,23 +200,23 @@ describe("Android app", { timeout: 600_000 }, () => {
       p.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
     });
     await page.locator(".sel-toolbar").waitFor({ timeout: 10_000 });
-    await page.locator('.sel-toolbar [aria-label^="Highlight"]').first().tap();
+    await page.locator('.sel-toolbar [aria-label^="Highlight"]').first().click();
     await page.locator(".sel-toolbar").waitFor({ state: "detached" });
     await eventually(async () => (await deviceFiles()).some((p) => p.startsWith("notes/") && p.endsWith(".md")), "highlight note on the device");
     const note = (await deviceFiles()).find((p) => p.startsWith("notes/"));
     assert.match(await deviceRead(note), /type: highlight/);
-    await page.getByRole("button", { name: "← Library" }).tap();
+    await page.getByRole("button", { name: "← Library" }).click();
   });
 
   const serverUrl = () => sync.url.replace(/\/\/[^:/]+/, "//10.0.2.2");
 
   step("A5 connects to a sync server over the network and uploads the vault", async () => {
-    await page.locator(".sync-chip").tap();
+    await page.locator(".sync-chip").click();
     const dialog = page.getByRole("dialog", { name: "Sync" });
     await dialog.getByLabel("Server address").fill(serverUrl());
     await dialog.getByLabel("Admin key or device key").fill(sync.admin);
     await dialog.getByLabel("This device's name").fill("Emulator");
-    await dialog.getByRole("button", { name: "Connect" }).tap();
+    await dialog.getByRole("button", { name: "Connect" }).click();
     await dialog.getByText("Connected to").waitFor({ timeout: 30_000 });
     await page.locator('.sync-chip[data-sync-state="ok"]').waitFor({ timeout: 60_000 });
     await page.keyboard.press("Escape").catch(() => {});
