@@ -38,6 +38,14 @@ function goToLocation(view: FoliateView, location: string) {
   return view.goTo(page ? Number(page[1]) : location);
 }
 
+/** "8 min", "1 h 20 min". */
+export function formatMinutes(min: number): string {
+  const m = Math.max(1, Math.round(min));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+
 /** Converts a range inside a book iframe to window coordinates. */
 function rangeRectInWindow(range: Range, doc: globalThis.Document): BookSelection["rect"] | null {
   const frame = doc.defaultView?.frameElement as HTMLElement | null;
@@ -66,17 +74,28 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   const [fixedLayout, setFixedLayout] = useState(false);
   const [reading, setReading] = useState<ReadingSettings>(loadReadingSettings);
   const [readingOpen, setReadingOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [zoom, setZoom] = useState(() => localStorage.getItem(ZOOM_KEY) ?? "fit-page");
   const [selection, setSelection] = useState<BookSelection | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [highlights, setHighlightsState] = useState<Highlight[]>([]);
   const [lost, setLost] = useState<ReadonlySet<string>>(new Set());
-  const [card, setCard] = useState<{ id: string; rect: BookSelection["rect"]; justCreated?: boolean } | null>(null);
+  const [card, setCard] = useState<{ id: string; rect: BookSelection["rect"]; justCreated?: boolean; typed?: { text: string; n: number } } | null>(null);
+  /** The highlight just made: typing now writes its note (until the page moves or you click). */
+  // The highlight that typed keys go to. `id` is null while it is still being saved: keys
+  // are kept meanwhile, and the note opens with them once it is.
+  const typeTarget = useRef<{ id: string | null; rect: BookSelection["rect"]; text: string } | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [quick, setQuick] = useState(() => localStorage.getItem(QUICK_KEY) === "1");
   const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) === "1");
   const [backTo, setBackTo] = useState<string | null>(null);
   const lastCfi = useRef<string | null>(null);
+  const lastPage = useRef<string | null>(null);
+  // Keys keep going to the new highlight's note (even ones that reach the page while the note
+  // box is taking focus) until the card closes.
+  useEffect(() => {
+    if (!card) typeTarget.current = null;
+  }, [card]);
   const [notePopup, setNotePopup] = useState<{ note: NoteContent; rect: ReturnType<typeof elementRectInWindow>; href: string } | null>(null);
   // The highlight the Related list is for: the last one made or clicked.
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -175,18 +194,28 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   }, []);
 
   const createHighlight = useCallback(
-    (sel: BookSelection, color: HighlightColor): Promise<Highlight> =>
-      queue(async () => {
+    (sel: BookSelection, color: HighlightColor): Promise<Highlight> => {
+      const target = { id: null as string | null, rect: sel.rect, text: "" };
+      typeTarget.current = target;
+      return queue(async () => {
         const { prefix, suffix } = contextOf(sel.range);
         const chapter = viewRef.current?.lastLocation?.tocItem?.label;
         const h = await vault.createHighlight(docRef.current, { quote: sel.text, prefix, suffix, location: sel.cfi, color, chapter });
         setHighlights([...highlightsRef.current, h]);
+        if (typeTarget.current === target) {
+          target.id = h.id;
+          if (target.text) setCard({ id: h.id, rect: target.rect, typed: { text: target.text, n: target.text.length } });
+        }
         newHighlight.current = true;
         setFocusedId(h.id);
         draw(h);
         void search.indexer.noteChanged(h.notePath);
         return h;
-      }),
+      }).catch((e) => {
+        if (typeTarget.current === target) typeTarget.current = null;
+        throw e;
+      });
+    },
     [draw, queue, search, setHighlights, vault],
   );
 
@@ -412,6 +441,17 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
       if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       const view = viewRef.current;
       if (!view) return;
+      // Typing straight after highlighting writes the note.
+      // Keys are collected until the note box has focus, so fast typing loses nothing.
+      const t = typeTarget.current;
+      if (t && !selectionRef.current && e.key.length === 1 && (e.key !== " " || t.text)) {
+        e.preventDefault();
+        t.text += e.key;
+        const typed = { text: t.text, n: t.text.length };
+        const id = t.id;
+        if (id) setCard((c) => (c?.id === id ? { ...c, typed } : { id, rect: t.rect, typed }));
+        return;
+      }
       if (selectionRef.current) {
         const k = e.key.toLowerCase();
         const colorIndex = "1234".indexOf(k);
@@ -439,8 +479,15 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         case " ":
           void view.next();
           break;
+        case "f":
+        case "F":
+          setFocusMode((f) => !f);
+          break;
         case "Escape":
           // Also when the key comes from the book page (focus is often there).
+          setFocusMode(false);
+          typeTarget.current = null;
+          setCard(null);
           setTocOpen(false);
           setReadingOpen(false);
           setNotePopup(null);
@@ -540,10 +587,18 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         const detail = (e as CustomEvent<RelocateDetail>).detail;
         setLocation(detail);
         setSelection(null);
-        setCard(null);
         // Clicking in the page can report the same place again: only a real move closes the footnote.
         if (detail.cfi !== lastCfi.current) setNotePopup(null);
         lastCfi.current = detail.cfi;
+        // The highlight card, and typing into a new highlight's note, last until the page really
+        // turns. (The reported place can shift slightly on the same page, e.g. when the
+        // selection is cleared, which would close the note while you type.)
+        const page = `${detail.section?.current}:${detail.location?.current}`;
+        if (page !== lastPage.current) {
+          setCard(null);
+          typeTarget.current = null;
+        }
+        lastPage.current = page;
         if (detail.cfi && Number.isFinite(detail.fraction)) {
           pendingSave.current = { progress: Math.round(detail.fraction * 10000) / 10000, position: detail.cfi };
           clearTimeout(saveTimer.current);
@@ -554,7 +609,10 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
       view.addEventListener("load", (e) => {
         const { doc: sectionDoc, index } = (e as CustomEvent<{ doc: globalThis.Document; index: number }>).detail;
         sectionDoc.addEventListener("keydown", onKey);
-        sectionDoc.addEventListener("pointerdown", () => setNotePopup(null));
+        sectionDoc.addEventListener("pointerdown", () => {
+          setNotePopup(null);
+          typeTarget.current = null;
+        });
         const readSelection = (plain = false) => {
           const sel = sectionDoc.getSelection();
           const text = sel?.toString().trim() ?? "";
@@ -730,7 +788,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   const focused = focusedId ? (highlights.find((x) => x.id === focusedId) ?? null) : null;
 
   return (
-    <div className={`reader${panelOpen ? " with-panel" : ""}`}>
+    <div className={`reader${panelOpen ? " with-panel" : ""}${focusMode ? " focus" : ""}`}>
       <header className="reader-bar">
         <button type="button" onClick={() => void close()} title="Back to library">
           ← Library
@@ -769,7 +827,19 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
             <button type="button" onClick={() => setReadingOpen((o) => !o)} aria-expanded={readingOpen} aria-label="Reading settings" title="Reading settings: theme, font, spacing, layout">
               Aa
             </button>
-            {readingOpen && <ReadingSettingsPanel settings={reading} fixedLayout={fixedLayout} onChange={applyReading} onClose={() => setReadingOpen(false)} />}
+            {readingOpen && (
+              <ReadingSettingsPanel
+                settings={reading}
+                fixedLayout={fixedLayout}
+                onChange={applyReading}
+                onClose={() => setReadingOpen(false)}
+                focusMode={focusMode}
+                onFocusMode={(on) => {
+                  setFocusMode(on);
+                  setReadingOpen(false);
+                }}
+              />
+            )}
           </div>
         </div>
       </header>
@@ -800,6 +870,11 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           aria-label="Position in book"
           onChange={(e) => void viewRef.current?.goToFraction(Number(e.target.value))}
         />
+        {!fixedLayout && location?.time && Number.isFinite(location.time.section) && (
+          <span className="time-left" title={`About ${formatMinutes(location.time.total)} left in the book`}>
+            {location.time.section < 1 ? "Less than a minute left in chapter" : `${formatMinutes(location.time.section)} left in chapter`}
+          </span>
+        )}
         <span className="percent">{Math.round(fraction * 100)}%</span>
       </footer>
 
@@ -917,6 +992,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
               key={h.id}
               highlight={h}
               rect={card.rect}
+              typed={card.typed}
               justCreated={card.justCreated}
               onColor={(color) => void updateHighlight(h.id, { color })}
               onComment={(comment) => void updateHighlight(h.id, { comment })}

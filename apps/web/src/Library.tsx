@@ -49,15 +49,21 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged }: Pro
   async function importFiles(files: Iterable<File>) {
     const errors: string[] = [];
     let added = 0;
-    for (const file of files) {
-      try {
-        const doc = await vault.importDocument(file.name, new Uint8Array(await file.arrayBuffer()));
-        await enrichDocument(vault, doc);
-        added++;
-      } catch (e) {
-        errors.push(`${file.name}: ${e instanceof Error ? e.message : e}`);
+    const list = [...files];
+    // In the same queue as scans: a scan in the middle of an import could adopt the new file.
+    const work = async () => {
+      for (const file of list) {
+        try {
+          const doc = await vault.importDocument(file.name, new Uint8Array(await file.arrayBuffer()));
+          await enrichDocument(vault, doc);
+          added++;
+        } catch (e) {
+          errors.push(`${file.name}: ${e instanceof Error ? e.message : e}`);
+        }
       }
-    }
+    };
+    scanning.current = scanning.current.then(work, work);
+    await scanning.current;
     await refresh();
     if (errors.length) setMessage({ kind: "error", text: errors.join("\n") });
     else if (added) setMessage({ kind: "info", text: `Added ${added} book${added === 1 ? "" : "s"}.` });

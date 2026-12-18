@@ -7,6 +7,8 @@ interface Props {
   fixedLayout: boolean;
   onChange: (s: ReadingSettings) => void;
   onClose: () => void;
+  focusMode: boolean;
+  onFocusMode: (on: boolean) => void;
 }
 
 const THEMES: { id: Theme; label: string }[] = [
@@ -49,7 +51,7 @@ function Choice<T extends string | number>({ label, value, options, onPick }: { 
 }
 
 /** The "Aa" popover: theme, font, size, spacing, margins, width, pages or scroll. */
-export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClose }: Props) {
+export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClose, focusMode, onFocusMode }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const away = (e: MouseEvent) => {
@@ -127,6 +129,12 @@ export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClo
           />
         </>
       )}
+      <div className="rs-row">
+        <span>Focus mode</span>
+        <button type="button" aria-pressed={focusMode} onClick={() => onFocusMode(!focusMode)} title="Hide the toolbar and progress bar while reading (F)">
+          {focusMode ? "On" : "Off"}
+        </button>
+      </div>
       <button type="button" className="link rs-reset" onClick={() => onChange({ ...DEFAULTS })}>
         Reset to defaults
       </button>

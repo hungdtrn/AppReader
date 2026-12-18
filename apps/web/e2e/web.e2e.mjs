@@ -1166,4 +1166,67 @@ describe("web app", { timeout: 420000 }, () => {
     await backToLibrary();
   });
 
+
+  // ── Time left and focus mode ──────────────────────────────────────────
+
+  step("W51 the footer shows the time left in the chapter (and in the book on hover)", async () => {
+    await openBook("Maps and Territories");
+    const t = page.locator(".time-left");
+    await t.waitFor();
+    assert.match(await t.textContent(), /^(Less than a minute|\d+ min) left in chapter$/);
+    assert.match(await t.getAttribute("title"), /^About (\d+ h )?\d+ min left in the book$|^About \d+ h left in the book$/);
+  });
+
+  step("W52 focus mode: F hides the bars without moving the page; hovering shows them; Esc leaves", async () => {
+    const opacity = (sel) => page.evaluate((s) => Number(getComputedStyle(document.querySelector(s)).opacity), sel);
+    const frameTop = async () => (await (await bookFrame().frameElement()).boundingBox()).y;
+    const top = await frameTop();
+    await page.mouse.move(600, 400);
+    await page.keyboard.press("f");
+    await page.waitForFunction(() => document.querySelector(".reader").classList.contains("focus"));
+    await page.waitForTimeout(400);
+    assert.equal(await opacity(".reader-bar"), 0);
+    assert.equal(await opacity(".reader-foot"), 0);
+    assert.equal(await frameTop(), top, "the page did not move");
+    await page.locator(".reader-bar").hover();
+    await page.waitForTimeout(400);
+    assert.equal(await opacity(".reader-bar"), 1);
+    await page.mouse.move(600, 400);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".reader").classList.contains("focus"));
+    // Also from the reading settings.
+    await page.getByRole("button", { name: "Reading settings" }).click();
+    await page.locator(".reading-settings").getByRole("button", { name: "Off" }).click();
+    await page.waitForFunction(() => document.querySelector(".reader").classList.contains("focus"));
+    await page.keyboard.press("f");
+    await page.waitForFunction(() => !document.querySelector(".reader").classList.contains("focus"));
+    await backToLibrary();
+  });
+
+  step("W53 typing straight after highlighting writes into the new note, without losing fast keys", async () => {
+    await openBook("Maps and Territories");
+    await selectInBook(16, "Ghi chú tốt", 1);
+    await page.keyboard.press("3");
+    await page.keyboard.type("Links keep notes alive"); // at once: before the highlight is even saved
+    await page.locator(".hl-card textarea").waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches(".hl-card textarea"));
+    assert.equal(await page.locator(".hl-card textarea").inputValue(), "Links keep notes alive");
+    await page.keyboard.type(".");
+    await page.keyboard.press("Escape");
+    await page.locator(".hl-card").waitFor({ state: "detached" });
+    let note;
+    for (let i = 0; i < 40 && !note; i++) {
+      note = (await highlightNotes()).find((n) => n.fm.quote === "Ghi chú tốt luôn" && n.body.includes("alive."));
+      if (!note) await page.waitForTimeout(150);
+    }
+    assert.ok(note, "the note got the typed text");
+    assert.equal(note.body, "\n> Ghi chú tốt luôn\n\nLinks keep notes alive.\n");
+    // Keys go back to the book once the note is done: "f" toggles focus mode again.
+    await page.mouse.move(600, 400);
+    await page.keyboard.press("f");
+    await page.waitForFunction(() => document.querySelector(".reader").classList.contains("focus"));
+    await page.keyboard.press("Escape");
+    await backToLibrary();
+  });
+
 });

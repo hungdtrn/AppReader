@@ -14,13 +14,15 @@ interface Props {
   onClose: () => void;
   /** Shown when the side panel is closed: opens it on this highlight's Related list. */
   onShowRelated?: () => void;
+  /** Text typed straight after highlighting: added to the note, with the cursor after it. */
+  typed?: { text: string; n: number };
 }
 
 const SAVE_DELAY_MS = 700;
 const GAP = 10;
 
 /** Small card next to a highlight: your thoughts, colour, delete. */
-export function HighlightCard({ highlight, rect, justCreated, onColor, onComment, onDelete, onClose, onShowRelated }: Props) {
+export function HighlightCard({ highlight, rect, justCreated, onColor, onComment, onDelete, onClose, onShowRelated, typed }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [comment, setComment] = useState(highlight.comment);
@@ -42,6 +44,32 @@ export function HighlightCard({ highlight, rect, justCreated, onColor, onComment
   };
 
   useEffect(() => () => flush(), []); // save when the card closes
+
+  const area = useRef<HTMLTextAreaElement>(null);
+  const consumed = useRef(0); // how much of `typed.text` is already in the note
+  const caretToEnd = useRef(false);
+  // Before paint, so the note box has focus before the next key arrives: a key that still
+  // reached the page while the box was taking focus could otherwise overwrite another.
+  useLayoutEffect(() => {
+    const more = typed?.text.slice(consumed.current) ?? "";
+    if (!more) return;
+    consumed.current = typed!.text.length;
+    setComment((c) => (c && !c.endsWith(" ") && consumed.current === more.length ? `${c} ` : c) + more);
+    caretToEnd.current = true;
+    // A card that has just opened is shown only once placed: focus it then too.
+    const focus = () => area.current?.focus({ preventScroll: true });
+    focus();
+    if (document.activeElement !== area.current) requestAnimationFrame(focus);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(flush, SAVE_DELAY_MS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed?.n]);
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!caretToEnd.current || !el) return;
+    caretToEnd.current = false;
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [comment]);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -99,6 +127,7 @@ export function HighlightCard({ highlight, rect, justCreated, onColor, onComment
         </button>
       </div>
       <textarea
+        ref={area}
         aria-label="Your thoughts"
         placeholder="Your thoughts…"
         value={comment}

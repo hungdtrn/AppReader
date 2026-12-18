@@ -117,18 +117,20 @@ export class Vault {
   }
 
   /**
-   * Lists every document in the vault, sorted by title. Source files in
-   * documents/ without a book note (e.g. copied in by hand) get one created.
+   * Lists every document that has a book note, sorted by title. Only reads:
+   * books copied into documents/ by hand are adopted by scanLibrary().
    */
   async listDocuments(): Promise<Document[]> {
-    return (await this.scanLibrary()).documents;
+    return (await this.scanLibrary({ adopt: false })).documents;
   }
 
   /**
-   * Like listDocuments(), and also says which documents were just adopted
-   * from files found in documents/ (so the app can read their metadata).
+   * Lists every document, and gives source files in documents/ without a
+   * book note (e.g. copied in by hand) one. Says which were just adopted,
+   * so the app can read their metadata: only the library should adopt, so
+   * that no book is adopted without its title being read.
    */
-  async scanLibrary(): Promise<{ documents: Document[]; adopted: Document[] }> {
+  async scanLibrary({ adopt = true }: { adopt?: boolean } = {}): Promise<{ documents: Document[]; adopted: Document[] }> {
     const docs: Document[] = [];
     const adopted: Document[] = [];
     const sources = new Set<string>();
@@ -143,7 +145,7 @@ export class Vault {
       }
     }
 
-    for (const entry of await this.fs.list(VAULT_DIRS.documents)) {
+    for (const entry of adopt ? await this.fs.list(VAULT_DIRS.documents) : []) {
       if (entry.kind !== "file" || entry.name.startsWith(".")) continue;
       const source = joinPath(VAULT_DIRS.documents, entry.name);
       const format = extname(entry.name);
@@ -241,8 +243,16 @@ export class Vault {
     }
     const base = safeFileName(stripExtension(fileName));
     const source = await this.uniquePath(VAULT_DIRS.documents, base, format);
-    await this.fs.writeBinary(source, data);
-    return this.createBookNote(source, format, base);
+    // The book note first: a library scan running meanwhile must not see the file
+    // without its note and adopt it a second time.
+    const doc = await this.createBookNote(source, format, base);
+    try {
+      await this.fs.writeBinary(source, data);
+    } catch (e) {
+      await this.fs.remove(doc.notePath).catch(() => {});
+      throw e;
+    }
+    return doc;
   }
 
   private async createBookNote(source: string, format: DocumentFormat, title: string): Promise<Document> {

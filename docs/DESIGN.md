@@ -265,9 +265,15 @@ The **Aa** button in the reader opens one popover (A− / A+ stay in the toolbar
 - **Other links in the book** jump there, with "Back to where I was".
 - **Web links** open in the panel's built-in web view on desktop, and in a new tab in the web version.
 
+## After v1: time left, focus mode, typing into a highlight (done)
+
+- **Time left:** the footer shows the minutes left in the chapter (from foliate's estimate of about 1600 characters a minute); hovering shows the time left in the book. Not shown for PDFs.
+- **Focus mode:** `F` (or Aa → Focus mode) fades out the top and bottom bars and the page-turn buttons without moving the page; they come back while the mouse is over them. `Esc` leaves.
+- **Typing straight into a new highlight's note:** after highlighting, just start typing: the card opens with the text in its note box, and the rest of the keys go there. Keys typed before the highlight is even saved are kept. It ends when the card closes, the page turns or you click in the book.
+
 ## Next (planned)
 
-**Reading comfort:** word lookup and translation in place, focus mode and time left in chapter, typing straight into a highlight's note.
+**Reading comfort:** word lookup and translation in place.
 
 ## Prior art
 

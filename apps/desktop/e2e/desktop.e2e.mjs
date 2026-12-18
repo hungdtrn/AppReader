@@ -276,7 +276,8 @@ describe("desktop app", { timeout: 300000 }, () => {
     await waitFor(async () => (await texts(".meta .title")).filter((t) => t === "Maps and Territories").length === 2, {
       message: "copied book in library",
     }).catch(async (e) => {
-      throw new Error(`${e.message}\napp warnings:\n${(await b.execute(() => window.__warns)).join("\n")}`);
+      const notes = bookNotes().map((f) => readNote(f).match(/\ntitle: (.*)\n/)?.[1] + " <- " + readNote(f).match(/\nsource: (.*)\n/)?.[1]);
+      throw new Error(`${e.message}\nlibrary: ${JSON.stringify(await texts(".meta .title"))}\nbook notes: ${notes.join("; ")}\napp warnings:\n${(await b.execute(() => window.__warns)).join("\n")}`);
     });
     assert.ok(bookNotes().some((f) => readNote(f).includes("source: documents/copied in.epub")));
   });
@@ -774,7 +775,52 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D35 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  // ── Time left, focus mode, typing into a new highlight ─────────────────
+
+  step("D35 the footer shows the time left in the chapter", async () => {
+    await openBook("Maps and Territories");
+    await waitFor(async () => /(\d+ (h|min).* left in chapter|Less than a minute left in chapter)$/.test(await text(".time-left")), { message: "time left" });
+    assert.match(await b.execute(() => document.querySelector(".time-left").title), /left in the book$/);
+  });
+
+  step("D36 focus mode: F hides the bars, Esc brings them back", async () => {
+    const opacity = (sel) => b.execute((s) => Number(getComputedStyle(document.querySelector(s)).opacity), sel);
+    await b.keys("f");
+    await waitFor(() => b.execute(() => document.querySelector(".reader").classList.contains("focus")), { message: "focus on" });
+    await b.pause(400);
+    // The mouse may rest over a bar, which shows it; the footer is far from it.
+    assert.equal(await opacity(".reader-foot"), 0);
+    await h.screenshot(join(SHOTS, "focus-mode.png"));
+    await b.keys("Escape");
+    await waitFor(() => b.execute(() => !document.querySelector(".reader").classList.contains("focus")), { message: "focus off" });
+  });
+
+  step("D37 typing straight after highlighting writes into the new note file", async () => {
+    await dragOver("Ghi chú tốt", 16);
+    await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
+    // Straight after the key, before the highlight is saved. (No doubled letters: the
+    // WebKit driver drops the second of two identical keys in a row, in any text box.)
+    await b.keys("3");
+    await b.keys("Links help notes grow.");
+    await waitFor(() => b.execute(() => document.activeElement?.matches(".hl-card textarea")), { message: "note box focused" }).catch(async (e) => {
+      const state = await b.execute(() => ({
+        card: !!document.querySelector(".hl-card"),
+        value: document.querySelector(".hl-card textarea")?.value,
+        active: document.activeElement?.tagName + "." + document.activeElement?.className,
+      }));
+      await h.screenshot(join(SHOTS, "D37-fail.png"));
+      throw new Error(`${e.message} ${JSON.stringify(state)} notes=${highlightNotes().map((n) => n.quote).join("|")}`);
+    });
+    assert.equal(await b.execute(() => document.querySelector(".hl-card textarea").value), "Links help notes grow.");
+    await b.keys("Escape");
+    const note = await waitFor(() => highlightNotes().find((n) => n.quote === "Ghi chú tốt luôn" && n.text.endsWith("\n> Ghi chú tốt luôn\n\nLinks help notes grow.\n")), {
+      message: "typed text in the note file",
+    }).catch(() => assert.fail(highlightNotes().map((n) => n.text).join("\n====\n")));
+    assert.ok(note);
+    await backToLibrary();
+  });
+
+  step("D38 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

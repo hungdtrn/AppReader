@@ -41,6 +41,9 @@ export interface RelocateDetail {
   tocItem?: { label?: string; href?: string };
   pageItem?: { label?: string };
   location?: { current: number; next: number; total: number };
+  section?: { current: number; total: number };
+  /** Estimated minutes left in this section and in the book. */
+  time?: { section: number; total: number };
 }
 
 export interface FoliateRenderer extends HTMLElement {

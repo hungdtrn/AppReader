@@ -105,12 +105,32 @@ describe("Vault", () => {
     await fs.writeBinary("documents/Dropped In.pdf", new Uint8Array([9]));
     await fs.writeBinary("documents/readme.txt", new Uint8Array([9]));
 
-    const first = await vault.listDocuments();
-    expect(first.map((d) => d.title)).toEqual(["Dropped In"]);
+    // Listing only reads: the library's scan adopts (and then reads the title).
+    expect(await vault.listDocuments()).toEqual([]);
+    expect(await fs.exists("books/Dropped In.md")).toBe(false);
+
+    const first = await vault.scanLibrary();
+    expect(first.adopted.map((d) => d.title)).toEqual(["Dropped In"]);
     expect(await fs.exists("books/Dropped In.md")).toBe(true);
 
-    const second = await vault.listDocuments();
-    expect(second).toEqual(first);
+    const second = await vault.scanLibrary();
+    expect(second.adopted).toEqual([]);
+    expect(second.documents).toEqual(first.documents);
+    expect(await vault.listDocuments()).toEqual(first.documents);
+  });
+
+  it("a library scan while a book is being imported does not adopt it twice", async () => {
+    const fs = new MemoryFS();
+    const vault = await Vault.open(fs);
+    const write = fs.writeBinary.bind(fs);
+    let during: Awaited<ReturnType<Vault["scanLibrary"]>> | undefined;
+    fs.writeBinary = async (path, data) => {
+      await write(path, data);
+      during ??= await vault.scanLibrary(); // the file is there now
+    };
+    const doc = await vault.importDocument("Fresh.epub", new Uint8Array([1]));
+    expect(during?.adopted).toEqual([]);
+    expect((await vault.scanLibrary()).documents.map((d) => d.id)).toEqual([doc.id]);
   });
 
   it("reads book notes edited by hand (e.g. in Obsidian)", async () => {

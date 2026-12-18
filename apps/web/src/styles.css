@@ -1029,3 +1029,13 @@ button.danger { color: #b42318; }
 .note-popup-head { display: flex; justify-content: space-between; align-items: center; }
 .note-popup-head .kind { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .note-popup-text { margin: 6px 0 10px; line-height: 1.5; }
+
+/* Time left, and focus mode: the bars fade out (without moving the page) and come back on hover. */
+.time-left { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.reader-bar, .reader-foot { transition: opacity 0.25s ease; }
+.reader.focus .reader-bar, .reader.focus .reader-foot { opacity: 0; }
+.reader.focus .reader-bar:hover, .reader.focus .reader-bar:focus-within,
+.reader.focus .reader-foot:hover, .reader.focus .reader-foot:focus-within { opacity: 1; }
+.reader.focus .reader-bar { border-bottom-color: transparent; }
+.reader.focus .page-turn { opacity: 0; }
+.reader.focus .page-turn:hover { opacity: 1; }
