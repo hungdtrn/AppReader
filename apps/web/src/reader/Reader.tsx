@@ -1,4 +1,6 @@
 import type { Document, Highlight, HighlightColor, HighlightPatch, SearchHit, Vault } from "@appreader/core";
+import { applyTheme, bookCSS, layoutAttributes, loadReadingSettings, type ReadingSettings, saveReadingSettings, stepSetting } from "./reading-settings";
+import { ReadingSettingsPanel } from "./ReadingSettingsPanel";
 import type { SearchService } from "../search/search-service";
 import { CompanionPanel, type CompanionHandle } from "./CompanionPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -21,7 +23,6 @@ interface Props {
 }
 
 const SAVE_DELAY_MS = 1500;
-const FONT_KEY = "appreader.fontScale";
 const ZOOM_KEY = "appreader.pdfZoom";
 const QUICK_KEY = "appreader.quickHighlight";
 const PANEL_KEY = "appreader.panelOpen";
@@ -32,21 +33,6 @@ const WIDE_SCREEN = 1000;
 function goToLocation(view: FoliateView, location: string) {
   const page = /^page:(\d+)$/.exec(location);
   return view.goTo(page ? Number(page[1]) : location);
-}
-
-function bookCSS(fontScale: number): string {
-  return `
-    html { color-scheme: light dark; font-size: ${fontScale}% !important; }
-    @media (prefers-color-scheme: dark) { a:link { color: lightblue; } }
-    p, li, blockquote, dd {
-      line-height: 1.6;
-      hyphens: auto;
-      -webkit-hyphens: auto;
-      widows: 2;
-    }
-    pre { white-space: pre-wrap !important; }
-    ::selection { background: rgba(242, 201, 76, 0.45); }
-  `;
 }
 
 /** Converts a range inside a book iframe to window coordinates. */
@@ -75,7 +61,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   const [toc, setToc] = useState<TocItem[]>([]);
   const [tocOpen, setTocOpen] = useState(false);
   const [fixedLayout, setFixedLayout] = useState(false);
-  const [fontScale, setFontScale] = useState(() => Number(localStorage.getItem(FONT_KEY)) || 100);
+  const [reading, setReading] = useState<ReadingSettings>(loadReadingSettings);
+  const [readingOpen, setReadingOpen] = useState(false);
   const [zoom, setZoom] = useState(() => localStorage.getItem(ZOOM_KEY) ?? "fit-page");
   const [selection, setSelection] = useState<BookSelection | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -445,7 +432,9 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           void view.next();
           break;
         case "Escape":
+          // Also when the key comes from the book page (focus is often there).
           setTocOpen(false);
+          setReadingOpen(false);
           return;
         default:
           return;
@@ -602,11 +591,9 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
       setFixedLayout(view.isFixedLayout);
       if (view.isFixedLayout) view.renderer.setAttribute("zoom", localStorage.getItem(ZOOM_KEY) ?? "fit-page");
       else {
-        view.renderer.setAttribute("flow", "paginated");
-        view.renderer.setAttribute("max-inline-size", "720px");
-        view.renderer.setAttribute("gap", "6%");
-        view.renderer.setAttribute("margin", "48px");
-        view.renderer.setStyles?.(bookCSS(Number(localStorage.getItem(FONT_KEY)) || 100));
+        const rs = loadReadingSettings();
+        for (const [k, v] of Object.entries(layoutAttributes(rs))) view.renderer.setAttribute(k, v);
+        view.renderer.setStyles?.(bookCSS(rs));
       }
       setToc(view.book.toc ?? []);
       const start = startAt && !startAt.startsWith("page:") ? startAt : doc.position;
@@ -662,11 +649,30 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
     return () => window.removeEventListener("resize", hide);
   }, []);
 
-  function changeFont(delta: number) {
-    const next = Math.max(70, Math.min(200, fontScale + delta));
-    setFontScale(next);
-    localStorage.setItem(FONT_KEY, String(next));
-    viewRef.current?.renderer.setStyles?.(bookCSS(next));
+  function applyReading(next: ReadingSettings) {
+    setReading(next);
+    saveReadingSettings(next);
+    applyTheme(next.theme);
+    const view = viewRef.current;
+    if (!view || view.isFixedLayout) return;
+    for (const [k, v] of Object.entries(layoutAttributes(next))) {
+      if (view.renderer.getAttribute?.(k) !== v) view.renderer.setAttribute(k, v);
+    }
+    view.renderer.setStyles?.(bookCSS(next));
+  }
+
+  // "Match system": follow the system's light/dark switch while reading.
+  useEffect(() => {
+    if (reading.theme !== "system") return;
+    const mq = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => applyReading(reading);
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reading]);
+
+  function changeFont(dir: 1 | -1) {
+    applyReading(stepSetting(reading, "fontScale", dir));
   }
 
   function changeZoom(next: string) {
@@ -713,14 +719,20 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
             </button>
           ) : (
             <div className="font-size" role="group" aria-label="Text size">
-              <button type="button" onClick={() => changeFont(-10)} aria-label="Smaller text">
+              <button type="button" onClick={() => changeFont(-1)} aria-label="Smaller text">
                 A−
               </button>
-              <button type="button" onClick={() => changeFont(10)} aria-label="Larger text">
+              <button type="button" onClick={() => changeFont(1)} aria-label="Larger text">
                 A+
               </button>
             </div>
           )}
+          <div className="reading-settings-wrap">
+            <button type="button" onClick={() => setReadingOpen((o) => !o)} aria-expanded={readingOpen} aria-label="Reading settings" title="Reading settings: theme, font, spacing, layout">
+              Aa
+            </button>
+            {readingOpen && <ReadingSettingsPanel settings={reading} fixedLayout={fixedLayout} onChange={applyReading} onClose={() => setReadingOpen(false)} />}
+          </div>
         </div>
       </header>
 
@@ -728,7 +740,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         <button type="button" className="page-turn left" onClick={() => void viewRef.current?.goLeft()} aria-label="Previous page">
           ‹
         </button>
-        <div ref={containerRef} className="book-view" />
+        <div ref={containerRef} className={`book-view${fixedLayout ? " fixed-layout" : ""}`} />
         <button type="button" className="page-turn right" onClick={() => void viewRef.current?.goRight()} aria-label="Next page">
           ›
         </button>

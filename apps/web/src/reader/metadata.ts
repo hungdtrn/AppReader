@@ -23,7 +23,7 @@ export async function readBookFile(vault: Vault, doc: Document): Promise<File> {
  * Used once, when a book is added. Never throws: a book with unreadable
  * metadata keeps its file-name title.
  */
-export async function enrichDocument(vault: Vault, doc: Document): Promise<Document> {
+export async function enrichDocument(vault: Vault, doc: Document, attempt = 0): Promise<Document> {
   try {
     const { makeBook } = await loadFoliate();
     const book = await makeBook(await readBookFile(vault, doc));
@@ -39,6 +39,11 @@ export async function enrichDocument(vault: Vault, doc: Document): Promise<Docum
     if (cover) await vault.saveCover(updated, new Uint8Array(await cover.arrayBuffer()));
     return updated;
   } catch (e) {
+    // A file still being copied in can fail to open: try once more shortly.
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 500));
+      return enrichDocument(vault, doc, 1);
+    }
     console.warn(`Could not read metadata of ${doc.source}`, e);
     return doc;
   }

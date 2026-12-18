@@ -251,9 +251,17 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 - **Web version:** only your own SearXNG (or a custom page that allows framing) can be shown, in a sandboxed iframe. It asks for the address the first time. Google, DuckDuckGo and Bing refuse to be framed, so with those the search opens in a new tab. Google's embeddable Programmable Search can no longer search the whole web for new engines (since Jan 2026).
 - Tested on 2026-12-18 with the official SearXNG container: it sends no X-Frame-Options or frame-ancestors header by default, so it shows in an iframe. Setup: `docs/searxng.md`.
 
+## After v1: reading settings (done)
+
+The **Aa** button in the reader opens one popover (A− / A+ stay in the toolbar for quick size changes):
+- **Theme:** match system, light, sepia or dark. It colours the whole app and the book's text; PDFs keep their own colours, inverted in the dark theme.
+- **Book text:** font (the book's own, serif or sans; system fonts only, nothing downloaded), size, line spacing, alignment (the book's or justified).
+- **Page:** margins, page width, one column or two on wide windows, and **Pages or Scroll**.
+- Stored per device (`appreader.reading` in local storage), the same for every book, not in the vault. "Reset to defaults" undoes everything.
+
 ## Next (planned)
 
-**Reading comfort** (see "ways to avoid friction"; order to be chosen): reading settings (font, spacing, margins, themes, scroll or pages), word lookup and translation in place, footnote and link popups, focus mode and time left in chapter, typing straight into a highlight's note.
+**Reading comfort** (order to be chosen): word lookup and translation in place, footnote and link popups, focus mode and time left in chapter, typing straight into a highlight's note.
 
 ## Prior art
 

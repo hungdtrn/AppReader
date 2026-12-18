@@ -46,11 +46,19 @@ export class BrowserFS implements VaultFS {
   async list(dir: string): Promise<DirEntry[]> {
     const handle = await this.dir(dir, false).catch(() => null);
     if (!handle) return [];
-    const out: DirEntry[] = [];
-    for await (const [name, entry] of handle.entries()) {
-      out.push({ name, kind: entry.kind === "directory" ? "directory" : "file" });
+    // Listing can fail if an entry is removed meanwhile (e.g. a highlight undone): list again.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const out: DirEntry[] = [];
+        for await (const [name, entry] of handle.entries()) {
+          out.push({ name, kind: entry.kind === "directory" ? "directory" : "file" });
+        }
+        return out;
+      } catch (e) {
+        if (attempt >= 3 || (e as Error)?.name !== "NotFoundError") throw e;
+        await new Promise((r) => setTimeout(r, 20));
+      }
     }
-    return out;
   }
 
   async exists(path: string): Promise<boolean> {

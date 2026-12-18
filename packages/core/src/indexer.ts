@@ -98,10 +98,18 @@ export class Indexer {
       return this.running;
     }
     this.running = (async () => {
+      let failures = 0;
       do {
         this.again = false;
-        await this.sync();
-        await this.embedPending();
+        try {
+          await this.sync();
+          await this.embedPending();
+        } catch (e) {
+          // E.g. a note deleted while the folder was being listed: try again
+          // once or twice, then report it instead of failing silently.
+          if (++failures <= 2) this.again = true;
+          else this.emit({ error: `Indexing: ${e instanceof Error ? e.message : e}` });
+        }
       } while (this.again && !this.stopped);
     })().finally(() => {
       this.running = null;

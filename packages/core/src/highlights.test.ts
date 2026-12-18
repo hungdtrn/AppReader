@@ -88,6 +88,21 @@ describe("highlights", () => {
     expect(list[1]?.color).toBe("green");
   });
 
+  it("skips a highlight note deleted while the list is being read", async () => {
+    const { fs, vault, doc } = await setup();
+    const a = await vault.createHighlight(doc, input);
+    const b = await vault.createHighlight(doc, { ...input, quote: "A map is a model" });
+    const readText = fs.readText.bind(fs);
+    fs.readText = async (path: string) => {
+      if (path === a.notePath) {
+        await fs.remove(path); // undone (or deleted in Obsidian) mid-read
+        throw new DOMException("A requested file or directory could not be found", "NotFoundError");
+      }
+      return readText(path);
+    };
+    expect((await vault.listHighlights(doc)).map((h) => h.id)).toEqual([b.id]);
+  });
+
   it("saves your thoughts and colour without touching other sections", async () => {
     const { fs, vault, doc } = await setup();
     let h = await vault.createHighlight(doc, input);

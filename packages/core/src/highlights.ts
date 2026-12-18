@@ -132,7 +132,15 @@ export class HighlightStore {
     for (const entry of await this.fs.list(this.notesDir)) {
       if (entry.kind !== "file" || extname(entry.name) !== "md") continue;
       const notePath = joinPath(this.notesDir, entry.name);
-      const { data, body } = parseMarkdown<HighlightNoteData>(await this.fs.readText(notePath));
+      let text: string;
+      try {
+        text = await this.fs.readText(notePath);
+      } catch (e) {
+        // Deleted while listing (e.g. a highlight undone, or removed in Obsidian).
+        if (await this.fs.exists(notePath).catch(() => true)) throw e;
+        continue;
+      }
+      const { data, body } = parseMarkdown<HighlightNoteData>(text);
       const h = toHighlight(data, body, notePath);
       if (h && (!documentId || h.documentId === documentId)) out.push(h);
     }

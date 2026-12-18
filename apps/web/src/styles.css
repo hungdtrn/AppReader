@@ -15,8 +15,31 @@
   background: var(--bg);
 }
 
+/* Theme: follows the system unless chosen in reading settings (data-theme). */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="sepia"] {
+  color-scheme: light;
+  --bg: #f4ecd8;
+  --surface: #fbf5e6;
+  --text: #4a3a2a;
+  --muted: #8a7660;
+  --border: #e0d3b8;
+  --accent: #7a4f2a;
+  --accent-text: #fbf5e6;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #16191f;
+  --surface: #1e232b;
+  --text: #e7e9ee;
+  --muted: #98a2b3;
+  --border: #2f3541;
+  --accent: #8fb3e6;
+  --accent-text: #0f1722;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --bg: #16191f;
     --surface: #1e232b;
     --text: #e7e9ee;
@@ -951,3 +974,39 @@ button.danger { color: #b42318; }
   color: inherit;
 }
 .web-settings .row { display: flex; gap: 8px; }
+
+/* Reading settings (Aa) */
+.reading-settings-wrap { position: relative; }
+.reading-settings {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 290px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+}
+.rs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rs-row > span:first-child { color: var(--muted); }
+.rs-stepper { display: flex; align-items: center; gap: 6px; }
+.rs-stepper output { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.rs-stepper button, .rs-choice button { padding: 3px 9px; font-size: 13px; }
+.rs-choice { display: flex; gap: 4px; }
+.rs-choice button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.rs-theme { width: 30px; height: 30px; border-radius: 50%; padding: 0; border: 2px solid var(--border); }
+.rs-theme[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.rs-theme.system { background: linear-gradient(135deg, #faf8f3 50%, #16191f 50%); }
+.rs-theme.light { background: #faf8f3; }
+.rs-theme.sepia { background: #f4ecd8; }
+.rs-theme.dark { background: #16191f; }
+.rs-reset { align-self: flex-start; font-size: 12px; }
+/* PDFs keep their own colours; in the dark theme their pages are inverted. */
+:root[data-pdf-dark] .book-view.fixed-layout foliate-view { filter: invert(0.88) hue-rotate(180deg); }

@@ -246,4 +246,19 @@ describe("Indexer", () => {
     expect((await indexer.search("territory again")).some((h) => h.chunk.sourceId === "notes/Gone.md")).toBe(false);
     expect(indexer.status.error).toBeUndefined();
   });
+
+  it("a folder listing that fails once (a note removed meanwhile) is retried, not left as an uncaught error", async () => {
+    const { fs, indexer } = await setup();
+    await fs.writeText("notes/Kept.md", "# Kept\n\nZebra crossings.\n");
+    await indexer.start();
+    const list = fs.list.bind(fs);
+    let fail = 1;
+    fs.list = async (dir: string) => {
+      if (dir === "notes" && fail-- > 0) throw Object.assign(new Error("not found"), { name: "NotFoundError" });
+      return list(dir);
+    };
+    await expect(indexer.refresh()).resolves.toBeUndefined();
+    expect((await indexer.search("zebra")).some((h) => h.chunk.sourceId === "notes/Kept.md")).toBe(true);
+    expect(indexer.status.error).toBeUndefined();
+  });
 });

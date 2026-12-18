@@ -18,7 +18,15 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged }: Pro
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const refresh = useCallback(async () => {
+  // One scan at a time: two at once could both adopt the same hand-copied book.
+  const scanning = useRef<Promise<void>>(Promise.resolve());
+  const refresh = useCallback(() => {
+    scanning.current = scanning.current.then(scan, scan);
+    return scanning.current;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault, onChanged]);
+
+  const scan = async () => {
     try {
       const { documents, adopted } = await vault.scanLibrary();
       setDocs(documents);
@@ -32,7 +40,7 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged }: Pro
       setDocs([]);
       setMessage({ kind: "error", text: `Couldn’t read the vault: ${e instanceof Error ? e.message : e}` });
     }
-  }, [vault, onChanged]);
+  };
 
   useEffect(() => {
     void refresh();

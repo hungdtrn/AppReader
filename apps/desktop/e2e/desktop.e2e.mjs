@@ -242,7 +242,7 @@ describe("desktop app", { timeout: 300000 }, () => {
     const frame = await bookFrameInfo();
     assert.ok(frame.hasCanvas, "PDF page drawn");
     assert.match(frame.text, /Systems thinking/);
-    assert.equal((await texts(".reader-tools button")).at(-1), "Fit width");
+    assert.equal((await texts(".reader-tools button")).at(-2), "Fit width");
     const before = await text(".percent");
     await b.keys("ArrowRight");
     await waitFor(async () => (await text(".percent")) !== before, { message: "PDF page turn" });
@@ -259,11 +259,24 @@ describe("desktop app", { timeout: 300000 }, () => {
   });
 
   step("D10 a book copied into documents/ by hand shows up with its metadata", async () => {
+    // Keep the app's warnings, to explain a failure.
+    await b.execute(() => {
+      window.__warns = [];
+      for (const level of ["warn", "error"]) {
+        const orig = console[level].bind(console);
+        console[level] = (...a) => {
+          window.__warns.push(a.map((x) => (x instanceof Error ? `${x.name}: ${x.message}\n${x.stack}` : String(x))).join(" "));
+          orig(...a);
+        };
+      }
+    });
     cpSync(join(FIXTURES, "maps-book.epub"), join(vault, "documents", "copied in.epub"));
     await openBook("Scripted Book");
     await backToLibrary(); // the library rescans when shown
     await waitFor(async () => (await texts(".meta .title")).filter((t) => t === "Maps and Territories").length === 2, {
       message: "copied book in library",
+    }).catch(async (e) => {
+      throw new Error(`${e.message}\napp warnings:\n${(await b.execute(() => window.__warns)).join("\n")}`);
     });
     assert.ok(bookNotes().some((f) => readNote(f).includes("source: documents/copied in.epub")));
   });
@@ -334,7 +347,7 @@ describe("desktop app", { timeout: 300000 }, () => {
     await waitFor(async () => (await texts(".meta .title")).length === 3, { message: "library after restart", timeout: 20000 });
     await openBook("Maps and Territories");
     await waitFor(async () => (await drawnIds()).includes(note.id), { message: "highlight drawn after restart" });
-    assert.deepEqual(await texts(".reader-tools button"), ["Search", "Highlights (1)", "Contents", "A−", "A+"]);
+    assert.deepEqual(await texts(".reader-tools button"), ["Search", "Highlights (1)", "Contents", "A−", "A+", "Aa"]);
     await backToLibrary();
   });
 
@@ -408,7 +421,7 @@ describe("desktop app", { timeout: 300000 }, () => {
     // so search again (alternating words) until it shows up.
     let titles = [];
     for (let i = 0; i < 8 && titles[0] !== "Cartography idea"; i++) {
-      titles = await search(i % 2 ? "zebrafish migrations" : "zebrafish");
+      titles = await search(i % 2 ? "zebrafish migrations" : "zebrafish").catch(() => []);
       if (titles[0] !== "Cartography idea") await b.pause(500);
     }
     assert.equal(titles[0], "Cartography idea");
@@ -645,7 +658,62 @@ describe("desktop app", { timeout: 300000 }, () => {
     assert.equal((await webState()).visible, false);
   });
 
-  step("D30 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  // ── Reading settings (Aa) ──────────────────────────────────────────────
+
+  const bookText = () =>
+    b.execute(() => {
+      const docs = document.querySelector("foliate-view").renderer.getContents().map((c) => c.doc);
+      const doc = docs.find((d) => d?.body?.textContent.includes("Khi đọc sách"));
+      const p = doc && [...doc.querySelectorAll("p")].find((el) => el.textContent.startsWith("Khi đọc sách"));
+      if (!p) return null;
+      const cs = doc.defaultView.getComputedStyle(p);
+      return { color: cs.color, font: cs.fontFamily };
+    });
+  const flow = () => b.execute(() => document.querySelector("foliate-view").renderer.getAttribute("flow"));
+  const theme = () => b.execute(() => document.documentElement.dataset.theme ?? null);
+  const settingsButton = async (group, name) => (await b.$(`.reading-settings [aria-label="${group}"]`)).$(`button=${name}`);
+
+  step("D30 Aa: Sepia, Serif and Scroll change the real app and the book", async () => {
+    await openBook("Maps and Territories");
+    await (await b.$('button[aria-label="Reading settings"]')).click();
+    await (await b.$(".reading-settings")).waitForExist({ timeout: 5000 });
+    await (await b.$('.reading-settings button[aria-label="Sepia"]')).click();
+    assert.equal(await theme(), "sepia");
+    await waitFor(async () => (await bookText())?.color === "rgb(74, 58, 42)", { message: "sepia book text" });
+    await (await settingsButton("Font", "Serif")).click();
+    await waitFor(async () => /Georgia/.test((await bookText())?.font ?? ""), { message: "serif font" });
+    await (await settingsButton("Layout", "Scroll")).click();
+    await waitFor(async () => (await flow()) === "scrolled", { message: "scrolled" });
+    await b.keys("Escape");
+    await (await b.$(".reading-settings")).waitForExist({ reverse: true, timeout: 5000 });
+    await b.pause(500);
+    await h.screenshot(join(SHOTS, "reading-sepia-scroll.png"));
+    await (await b.$('button[aria-label="Reading settings"]')).click();
+    await (await b.$('.reading-settings button[aria-label="Dark"]')).click();
+    await waitFor(async () => (await bookText())?.color === "rgb(223, 227, 234)", { message: "dark book text" });
+    await b.keys("Escape");
+    await b.pause(500);
+    await h.screenshot(join(SHOTS, "reading-dark.png"));
+  });
+
+  step("D31 reading settings are kept after restarting; Reset to defaults restores them", async () => {
+    await b.deleteSession();
+    b = await h.launch();
+    await waitFor(async () => (await texts(".reader-title")).length === 1 || (await texts(".library")).length === 1, { message: "app back", timeout: 30000 });
+    assert.equal(await theme(), "dark");
+    if ((await texts(".reader-title")).length === 0) await openBook("Maps and Territories");
+    await waitFor(async () => (await flow()) === "scrolled", { message: "still scrolling" });
+    await waitFor(async () => (await bookText())?.color === "rgb(223, 227, 234)", { message: "dark after restart" });
+    await (await b.$('button[aria-label="Reading settings"]')).click();
+    await (await b.$(".reading-settings").$("button=Reset to defaults")).click();
+    assert.equal(await theme(), null);
+    await waitFor(async () => (await flow()) === "paginated", { message: "pages again" });
+    await waitFor(async () => !/Georgia/.test((await bookText())?.font ?? "Georgia"), { message: "book font again" });
+    await b.keys("Escape");
+    await backToLibrary();
+  });
+
+  step("D32 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

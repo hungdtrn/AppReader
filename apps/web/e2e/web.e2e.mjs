@@ -93,10 +93,15 @@ const drawn = async () => ((await page.locator(".book-view").getAttribute("data-
 
 /** The single highlight note in the vault (parsed frontmatter + body). */
 async function highlightNotes() {
-  const names = await vaultList("notes");
+  // Only notes: Chrome keeps a temporary "*.crswap" file next to a file being saved.
+  const names = (await vaultList("notes")).filter((n) => n.endsWith(".md"));
   const out = [];
   for (const name of names) {
-    const text = await vaultFile("notes", name);
+    const text = await vaultFile("notes", name).catch((e) => {
+      if (/NotFoundError/.test(String(e))) return null; // removed meanwhile (e.g. undone)
+      throw e;
+    });
+    if (text === null) continue;
     const fm = Object.fromEntries(
       text
         .split("\n---")[0]
@@ -152,6 +157,8 @@ before(async () => {
     try {
       localStorage.setItem("appreader.embedder", "hash");
     } catch {} // book frames have no storage
+    // Uncaught promise errors: log where they came from.
+    window.addEventListener("unhandledrejection", (e) => console.error(`unhandled rejection: ${e.reason?.name}: ${e.reason?.message}\n${e.reason?.stack ?? ""}`));
   });
   await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: URL.slice(0, -1) });
   page = await ctx.newPage();
@@ -188,7 +195,7 @@ const step = (name, fn) =>
     }
   });
 
-describe("web app", { timeout: 180000 }, () => {
+describe("web app", { timeout: 420000 }, () => {
   step("W1 welcome screen offers a folder and browser storage", async () => {
     await page.getByRole("button", { name: "Open vault folder…" }).waitFor();
     await page.getByRole("button", { name: "Try it in browser storage" }).click();
@@ -262,7 +269,7 @@ describe("web app", { timeout: 180000 }, () => {
 
   step("W6 reads a PDF one page at a time", async () => {
     await openBook("Thinking Test PDF");
-    assert.equal(await page.locator(".reader-tools button").last().textContent(), "Fit width");
+    assert.equal(await page.locator(".reader-tools button").nth(-2).textContent(), "Fit width");
     const before = await page.locator(".percent").textContent();
     await page.keyboard.press("ArrowRight");
     await page.waitForFunction((b) => document.querySelector(".percent").textContent !== b, before);
@@ -985,6 +992,116 @@ describe("web app", { timeout: 180000 }, () => {
     assert.equal(unexpected.length, 0, unexpected.join("\n"));
     await page.getByRole("button", { name: "← Chat" }).click();
     await page.keyboard.press("Control+Backslash");
+    await backToLibrary();
+  });
+
+
+  // ── Reading settings (Aa) ─────────────────────────────────────────────
+
+  const rs = () => page.locator(".reading-settings");
+  const openSettings = async () => {
+    if (!(await rs().count())) await page.getByRole("button", { name: "Reading settings" }).click();
+    await rs().waitFor();
+  };
+  const inBook = (fn, arg) => bookFrame().evaluate(fn, arg);
+  const firstP = () =>
+    inBook(() => {
+      const p = [...document.querySelectorAll("p")].find((el) => el.textContent.startsWith("Bản đồ không phải"));
+      const cs = getComputedStyle(p);
+      return { color: cs.color, font: cs.fontFamily, lineHeight: parseFloat(cs.lineHeight) / parseFloat(cs.fontSize), align: cs.textAlign, size: parseFloat(cs.fontSize) };
+    });
+  const rendererAttr = (name) => page.evaluate((n) => document.querySelector("foliate-view").renderer.getAttribute(n), name);
+
+  step("W43 Aa opens reading settings; Sepia and Dark colour the app and the book, and are kept after reloading", async () => {
+    await openBook("Maps and Territories");
+    await openSettings();
+    await rs().getByRole("button", { name: "Sepia" }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "sepia");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".reader")).backgroundColor), "rgb(244, 236, 216)");
+    assert.equal((await firstP()).color, "rgb(74, 58, 42)");
+    await rs().getByRole("button", { name: "Dark" }).click();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".reader")).backgroundColor), "rgb(22, 25, 31)");
+    assert.equal((await firstP()).color, "rgb(223, 227, 234)");
+    assert.equal(await rs().getByRole("button", { name: "Dark" }).getAttribute("aria-pressed"), "true");
+    await page.keyboard.press("Escape");
+    await rs().waitFor({ state: "detached", timeout: 3000 }); // Escape closes the settings
+    await page.reload();
+    await page.locator(".library, .reader").first().waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark", "theme kept after reload");
+    if (await page.locator(".library").count()) await openBook("Maps and Territories");
+    else await page.locator(".reader-status").waitFor({ state: "detached", timeout: 20000 });
+    assert.equal((await firstP()).color, "rgb(223, 227, 234)", "book text is dark-theme coloured on reopening");
+  });
+
+  step("W44 font, text size, line spacing and alignment change the book text", async () => {
+    await openSettings();
+    const before = await firstP();
+    await rs().getByRole("group", { name: "Font" }).getByRole("button", { name: "Serif" }).click();
+    assert.match((await firstP()).font, /Georgia/);
+    await rs().getByRole("button", { name: "More text size" }).click();
+    assert.equal(await rs().getByRole("group", { name: "Text size" }).locator("output").textContent(), "110%");
+    assert.ok((await firstP()).size > before.size * 1.05, "text got bigger");
+    await rs().getByRole("button", { name: "More line spacing" }).click();
+    await rs().getByRole("button", { name: "More line spacing" }).click();
+    assert.equal(await rs().getByRole("group", { name: "Line spacing" }).locator("output").textContent(), "1.8");
+    assert.ok(Math.abs((await firstP()).lineHeight - 1.8) < 0.02, `line height ${(await firstP()).lineHeight}`);
+    await rs().getByRole("group", { name: "Align" }).getByRole("button", { name: "Justify" }).click();
+    assert.equal((await firstP()).align, "justify");
+    // A− in the toolbar (a click outside closes the settings) and the setting agree.
+    await page.getByRole("button", { name: "Smaller text" }).click();
+    await rs().waitFor({ state: "detached", timeout: 3000 });
+    await openSettings();
+    assert.equal(await rs().getByRole("group", { name: "Text size" }).locator("output").textContent(), "100%");
+  });
+
+  step("W45 margins, page width and columns change the page layout", async () => {
+    await openSettings();
+    await rs().getByRole("button", { name: "More margins" }).click();
+    assert.equal(await rendererAttr("gap"), "8%");
+    await rs().getByRole("button", { name: "Less page width" }).click();
+    assert.equal(await rendererAttr("max-inline-size"), "640px");
+    await rs().getByRole("group", { name: "Columns" }).getByRole("button", { name: "One" }).click();
+    assert.equal(await rendererAttr("max-column-count"), "1");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("appreader.reading")));
+    assert.deepEqual([saved.margin, saved.width, saved.columns, saved.font, saved.theme], [8, 640, 1, "serif", "dark"]);
+  });
+
+  step("W46 Scroll layout: the book scrolls, highlighting still works, and Pages brings page turns back", async () => {
+    await openSettings();
+    const chapter = await page.locator(".reader-title").textContent();
+    await rs().getByRole("group", { name: "Layout" }).getByRole("button", { name: "Scroll" }).click();
+    assert.equal(await rendererAttr("flow"), "scrolled");
+    assert.equal(await rs().getByRole("group", { name: "Columns" }).count(), 0, "no columns when scrolling");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(800);
+    assert.equal(await page.locator(".reader-title").textContent(), chapter, "still in the same chapter");
+    const notes = (await highlightNotes()).length;
+    await selectInBook(30, "Khi đọc sách");
+    await page.keyboard.press("1");
+    await waitForNotes(notes + 1);
+    await openSettings();
+    await rs().getByRole("group", { name: "Layout" }).getByRole("button", { name: "Pages" }).click();
+    assert.equal(await rendererAttr("flow"), "paginated");
+  });
+
+  step("W47 PDFs only get the theme (inverted in dark); Reset to defaults restores everything", async () => {
+    await page.keyboard.press("Escape");
+    await backToLibrary();
+    await openBook("Thinking Test PDF");
+    await openSettings();
+    assert.match(await rs().locator(".hint").textContent(), /PDF pages keep their own layout/);
+    assert.equal(await rs().getByRole("group", { name: "Text size" }).count(), 0);
+    assert.match(await page.evaluate(() => getComputedStyle(document.querySelector(".book-view.fixed-layout foliate-view")).filter), /invert/);
+    await rs().getByRole("button", { name: "Reset to defaults" }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme ?? null), null);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".book-view.fixed-layout foliate-view")).filter), "none");
+    await page.keyboard.press("Escape");
+    await backToLibrary();
+    await openBook("Maps and Territories");
+    assert.deepEqual([await rendererAttr("gap"), await rendererAttr("max-inline-size"), await rendererAttr("max-column-count"), await rendererAttr("flow")], ["6%", "720px", "2", "paginated"]);
+    assert.doesNotMatch((await firstP()).font, /Georgia/);
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*401/.test(p));
+    assert.equal(unexpected.length, 0, unexpected.join("\n"));
     await backToLibrary();
   });
 
