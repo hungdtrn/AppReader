@@ -10,6 +10,7 @@ import { COLOR_HEX, contextOf, drawHighlight, drawInPage, reanchor } from "./hig
 import { readBookFile } from "./metadata";
 import { elementRectInWindow, type NoteContent, readNote } from "./links";
 import { NotePopup } from "./NotePopup";
+import { LookupPopup } from "./LookupPopup";
 import { isDesktop } from "../platform/platform";
 import { type BookSelection, HIGHLIGHT_COLORS, type SelectionAction, SelectionToolbar } from "./SelectionToolbar";
 
@@ -96,6 +97,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   useEffect(() => {
     if (!card) typeTarget.current = null;
   }, [card]);
+  const [lookup, setLookup] = useState<{ text: string; rect: BookSelection["rect"] } | null>(null);
+  const closeLookup = useCallback(() => setLookup(null), []);
   const [notePopup, setNotePopup] = useState<{ note: NoteContent; rect: ReturnType<typeof elementRectInWindow>; href: string } | null>(null);
   // The highlight the Related list is for: the last one made or clicked.
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -332,6 +335,13 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   const searchWebRef = useRef(searchWeb);
   searchWebRef.current = searchWeb;
 
+  const pendingAiSettings = useRef(false);
+  const openAiSettings = useCallback(() => {
+    if (panelRef.current) panelRef.current.openAiSettings();
+    else pendingAiSettings.current = true;
+    showPanel(true);
+  }, [showPanel]);
+
   const pendingAsk = useRef<string | null>(null);
   const askAbout = useCallback(
     (text: string) => {
@@ -354,6 +364,10 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
     if (panelOpen && pendingWeb.current !== null && panelRef.current) {
       panelRef.current.searchWeb(pendingWeb.current);
       pendingWeb.current = null;
+    }
+    if (panelOpen && pendingAiSettings.current && panelRef.current) {
+      panelRef.current.openAiSettings();
+      pendingAiSettings.current = false;
     }
   }, [panelOpen]);
 
@@ -402,6 +416,9 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           break;
         case "web":
           searchWeb(sel.text);
+          break;
+        case "lookup":
+          setLookup({ text: sel.text, rect: sel.rect });
           break;
       }
       clearSelection();
@@ -460,6 +477,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         else if (k === "a") runAction({ type: "ask" });
         else if (k === "s") runAction({ type: "search" });
         else if (k === "w") runAction({ type: "web" });
+        else if (k === "l") runAction({ type: "lookup" });
         else if (k === "escape") clearSelection();
         else return;
         e.preventDefault();
@@ -488,6 +506,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           setFocusMode(false);
           typeTarget.current = null;
           setCard(null);
+          setLookup(null);
           setTocOpen(false);
           setReadingOpen(false);
           setNotePopup(null);
@@ -596,6 +615,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         const page = `${detail.section?.current}:${detail.location?.current}`;
         if (page !== lastPage.current) {
           setCard(null);
+          setLookup(null);
           typeTarget.current = null;
         }
         lastPage.current = page;
@@ -611,6 +631,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         sectionDoc.addEventListener("keydown", onKey);
         sectionDoc.addEventListener("pointerdown", () => {
           setNotePopup(null);
+          setLookup(null);
           typeTarget.current = null;
         });
         const readSelection = (plain = false) => {
@@ -954,6 +975,24 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
             queue(() => vault.saveDiscussion(notePath, question, answer)).then(() => void search.indexer.noteChanged(notePath))
           }
           related={focused ? { highlight: focused, onLink: (target, present) => linkHighlight(focused.id, target, present) } : null}
+        />
+      )}
+      {lookup && (
+        <LookupPopup
+          key={lookup.text}
+          text={lookup.text}
+          rect={lookup.rect}
+          bookLanguage={[viewRef.current?.book?.metadata?.language ?? []].flat()[0]}
+          onOpenUrl={(url) => {
+            setLookup(null);
+            if (isDesktop) searchWeb(url);
+            else window.open(url, "_blank", "noopener,noreferrer");
+          }}
+          onSetUpAi={() => {
+            setLookup(null);
+            openAiSettings();
+          }}
+          onClose={closeLookup}
         />
       )}
       {notePopup && (

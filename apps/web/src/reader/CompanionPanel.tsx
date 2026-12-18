@@ -19,6 +19,8 @@ export interface CompanionHandle {
   askAbout(text: string): void;
   /** Searches the internet in the panel (a real search page, no AI). */
   searchWeb(query: string): void;
+  /** Shows AI settings (e.g. from Look up, to translate). */
+  openAiSettings(): void;
   focus(): void;
 }
 
@@ -260,6 +262,10 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
     },
     searchWeb(q: string) {
       setWebQuery(q);
+    },
+    openAiSettings() {
+      setWebQuery(null);
+      setShowSettings(true);
     },
     focus() {
       input.current?.focus();

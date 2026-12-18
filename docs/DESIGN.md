@@ -271,9 +271,15 @@ The **Aa** button in the reader opens one popover (A− / A+ stay in the toolbar
 - **Focus mode:** `F` (or Aa → Focus mode) fades out the top and bottom bars and the page-turn buttons without moving the page; they come back while the mouse is over them. `Esc` leaves.
 - **Typing straight into a new highlight's note:** after highlighting, just start typing: the card opens with the text in its note box, and the rest of the keys go there. Keys typed before the highlight is even saved are kept. It ends when the card closes, the page turns or you click in the book.
 
+## After v1: look up (done)
+
+- **Look up** (`L`, or the toolbar's Look up, first for a single word) opens a popup by the selected text, without leaving the page.
+- **Meaning:** for a word or short phrase (up to three words), definitions from Wiktionary's free API (`/api/rest_v1/page/definition/<word>`), entries in the book's language first, then English. No key needed. Definitions arrive as HTML and are shown as plain text; nothing in them runs. **More on Wiktionary** opens the word's page in the panel's web view (desktop) or a new tab (web).
+- **Translation:** with the AI provider you set up (Claude or OpenAI-compatible, e.g. a local Ollama), into the language you choose in the popup (kept on this device). The default is your system language, or English when the book is already in it. Without AI set up, the popup offers **Set up AI**, which opens AI settings in the side panel.
+
 ## Next (planned)
 
-**Reading comfort:** word lookup and translation in place.
+v1 is complete. Ideas for v2: the Obsidian-like notes workspace (notes view, editor, backlinks, graph), sync between devices and a phone app, and a "Today" review of highlights.
 
 ## Prior art
 

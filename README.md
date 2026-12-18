@@ -15,10 +15,11 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 - **Reading settings (Aa):** theme (system, light, sepia, dark), font, text size, line spacing, margins, page width, one or two columns, pages or scrolling, justified text. Kept on this device for every book.
 - **Footnotes and links:** a footnote link shows the note in a popup by the link; other links jump there with "Back to where I was"; web links open in the side panel (desktop).
 - **Time left, focus mode, typing into a highlight:** the footer shows the minutes left in the chapter. `F` hides the bars for distraction-free reading (`Esc` leaves). After highlighting, just start typing: the text goes into the highlight's note.
+- **Look up:** select a word and press **Look up** (or `L`): its meaning from Wiktionary and a translation (with your AI provider) appear by the word. Longer passages get just the translation. Choose the language in the popup.
 - **Search internet:** the **Search internet** button (or **Web** / `W` on selected text) shows a real search page in the side panel, beside the book, with no AI. The desktop app can show Google, DuckDuckGo, Bing, SearXNG or any search address (⚙ in the panel). The web version can only show your own SearXNG inside the panel (`docs/searxng.md`); other engines open in a new tab. Web pages there can't reach your files or the app.
 - **Ask AI with web:** the AI searches the web and answers in the conversation (Claude only; each search adds about a cent to your API bill). Pages it used are numbered after your book's passages; click one to see the quoted text and its address. Save to note keeps them as Markdown links.
 
-Reader keys: ← → turn pages, Space/Page Down next, Page Up previous, F focus mode. With text selected: H highlight, 1–4 colour, A ask, S search, W search the web, Esc cancel; then type to write the highlight's note. Ctrl+K search or ask, Ctrl+\\ show or hide the side panel.
+Reader keys: ← → turn pages, Space/Page Down next, Page Up previous, F focus mode. With text selected: H highlight, 1–4 colour, A ask, S search, W search the web, L look up, Esc cancel; then type to write the highlight's note. Ctrl+K search or ask, Ctrl+\\ show or hide the side panel.
 
 ## Tests
 

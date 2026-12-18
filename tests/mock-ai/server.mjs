@@ -11,6 +11,9 @@
 // searches, then cites two made-up pages. "PAUSE" in the question pauses the
 // turn after the search starts (stop_reason "pause_turn"), as long searches
 // do; "WEB ERROR" makes the search fail.
+//
+// A translation request (<translate to="Language">text</translate>, from Look
+// up) is answered with "(Language) text".
 
 import { createServer } from "node:http";
 
@@ -37,7 +40,8 @@ export async function startMockAI(port = 0) {
       const question = text.match(/<question>\n([\s\S]*?)\n<\/question>/)?.[1] ?? text;
       const sources = [...text.matchAll(/<source n="(\d+)"/g)].map((m) => Number(m[1]));
       const cites = sources.slice(0, 2).map((n) => `[${n}]`);
-      const answer = `You asked: ${question}. Maps leave things out ${cites[0] ?? ""}. Your notes say the same ${cites[1] ?? ""}.`.replace(/ \./g, ".");
+      const translate = text.match(/<translate to="([^"]+)">\n([\s\S]*?)\n<\/translate>/);
+      const answer = translate ? `(${translate[1]}) ${translate[2]}` : `You asked: ${question}. Maps leave things out ${cites[0] ?? ""}. Your notes say the same ${cites[1] ?? ""}.`.replace(/ \./g, ".");
 
       if (req.url?.startsWith("/v1/messages")) {
         if (req.headers["x-api-key"] === "bad-key" || req.headers.authorization === "Bearer bad-key") {

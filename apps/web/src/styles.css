@@ -1039,3 +1039,15 @@ button.danger { color: #b42318; }
 .reader.focus .reader-bar { border-bottom-color: transparent; }
 .reader.focus .page-turn { opacity: 0; }
 .reader.focus .page-turn:hover { opacity: 1; }
+
+/* Look up: dictionary meanings and a translation, by the selected text. */
+.lookup-popup .lookup-word { font-weight: 600; overflow-wrap: anywhere; }
+.lookup-dict { margin: 8px 0 4px; }
+.lookup-entry { margin-bottom: 8px; }
+.lookup-entry .kind { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.lookup-entry ol { margin: 4px 0 0; padding-left: 20px; line-height: 1.45; }
+.lookup-translate { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.lookup-target { font-size: 12px; color: var(--muted); }
+.lookup-target select { margin-left: 4px; font-size: 12px; }
+.lookup-translation { margin: 6px 0 0; line-height: 1.5; white-space: pre-wrap; }
+.lookup-popup .muted { color: var(--muted); margin: 6px 0 0; }

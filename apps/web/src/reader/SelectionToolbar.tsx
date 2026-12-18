@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 export { HIGHLIGHT_COLORS, type HighlightColor };
 
-export type SelectionAction = { type: "highlight"; color: HighlightColor } | { type: "ask" } | { type: "search" } | { type: "web" } | { type: "copy" };
+export type SelectionAction = { type: "highlight"; color: HighlightColor } | { type: "ask" } | { type: "search" } | { type: "web" } | { type: "lookup" } | { type: "copy" };
 
 /** Text selected in the book, with its position on screen. */
 export interface BookSelection {
@@ -28,7 +28,7 @@ const GAP = 10;
 /**
  * Small toolbar shown above the selected text (below it near the top of the
  * screen). Keyboard shortcuts are handled by the reader: H highlight,
- * 1–4 colour, A ask, S search, W search the internet.
+ * 1–4 colour, A ask, S search, W search the internet, L look up.
  */
 export function SelectionToolbar({ selection, onAction }: Props) {
   const ref = useRef<HTMLDivElement>(null);
@@ -47,7 +47,7 @@ export function SelectionToolbar({ selection, onAction }: Props) {
     setPos({ top, left });
   }, [selection]);
 
-  // A single word is most likely something to look up, so search comes first.
+  // A single word is most likely something to look up, so Look up comes first.
   const singleWord = !/\s/.test(selection.text.trim());
 
   const colors = (
@@ -79,6 +79,11 @@ export function SelectionToolbar({ selection, onAction }: Props) {
       Web
     </button>
   );
+  const lookup = (
+    <button key="lookup" type="button" className="sel-lookup" title="Meaning and translation (L)" onClick={() => onAction({ type: "lookup" })}>
+      Look up
+    </button>
+  );
   const copy = (
     <button key="copy" type="button" title="Copy with source" onClick={() => onAction({ type: "copy" })}>
       Copy
@@ -95,7 +100,7 @@ export function SelectionToolbar({ selection, onAction }: Props) {
       // Keep the selection in the book when the toolbar is clicked.
       onMouseDown={(e) => e.preventDefault()}
     >
-      {singleWord ? [search, web, ask, colors, copy] : [colors, ask, search, web, copy]}
+      {singleWord ? [lookup, search, web, ask, colors, copy] : [colors, ask, lookup, search, web, copy]}
     </div>
   );
 }

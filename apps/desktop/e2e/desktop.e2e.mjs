@@ -12,6 +12,7 @@ import { after, before, describe, test } from "node:test";
 import { FIXTURES, startHarness, waitFor } from "./harness.mjs";
 import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
+import { startFakeDictionary } from "../../../tests/fake-dictionary/server.mjs";
 
 const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-e2e-shots");
 mkdirSync(SHOTS, { recursive: true });
@@ -128,9 +129,11 @@ async function backToLibrary() {
 
 let ai; // stand-in AI server (milestone 6)
 let engine; // stand-in search engine (Search internet)
+let dictionary; // stand-in Wiktionary (Look up)
 before(async () => {
   ai = await startMockAI();
   engine = await startFakeSearch();
+  dictionary = await startFakeDictionary();
   h = await startHarness();
   b = await h.launch();
 });
@@ -138,6 +141,7 @@ before(async () => {
 after(async () => {
   await ai?.close();
   await engine?.close();
+  await dictionary?.close();
   await b?.deleteSession().catch(() => {});
   await h?.stop();
 });
@@ -222,7 +226,7 @@ describe("desktop app", { timeout: 300000 }, () => {
   step("D6 selecting text shows the toolbar, and Copy puts the text and source on the clipboard", async () => {
     await dragOver("Bản đồ không phải", 30);
     await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
-    assert.deepEqual(await texts(".sel-toolbar > button"), ["✦ Ask", "Search", "Web", "Copy"]);
+    assert.deepEqual(await texts(".sel-toolbar > button"), ["✦ Ask", "Look up", "Search", "Web", "Copy"]);
     await h.screenshot(join(SHOTS, "D6-selection.png"));
     await (await b.$(".sel-toolbar").$("button=Copy")).click();
     await waitFor(async () => (await text(".toast")) === "Copied with source", { message: "copied toast" });
@@ -820,7 +824,27 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D38 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  // ── Look up ───────────────────────────────────────────────────────────
+
+  step("D38 Look up (L): meaning and translation by the word; More on Wiktionary opens in the panel", async () => {
+    await b.execute((url) => localStorage.setItem("appreader.lookup", JSON.stringify({ dictionaryUrl: url, target: "fr" })), dictionary.url);
+    await openBook("Maps and Territories");
+    await dragOver("Bản đồ không phải", 6);
+    await waitFor(async () => (await texts(".sel-toolbar")).length === 1, { message: "selection toolbar", timeout: 5000 });
+    await b.keys("l");
+    await waitFor(async () => (await texts(".lookup-entry li"))[0] === "a map", { message: "dictionary meaning" });
+    await waitFor(async () => (await texts(".lookup-translation"))[0] === "(French) Bản đồ", { message: "translation" });
+    assert.equal(await b.execute(() => window.__dictScript), null);
+    await h.screenshot(join(SHOTS, "lookup.png"));
+    await (await b.$(".lookup-popup").$("button=More on Wiktionary")).click();
+    await waitFor(async () => (await webState())?.visible && (await webState()).url === `${dictionary.url}/wiki/B%E1%BA%A3n_%C4%91%E1%BB%93`, { message: "Wiktionary page in the panel" });
+    assert.equal((await texts(".lookup-popup")).length, 0);
+    await b.keys(["Control", "\\"]);
+    await waitFor(async () => (await webState()).visible === false, { message: "panel hidden" });
+    await backToLibrary();
+  });
+
+  step("D39 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

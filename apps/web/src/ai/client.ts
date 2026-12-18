@@ -9,6 +9,8 @@ import { type AiSettings, DEFAULT_BASE_URL } from "./settings";
 export interface StreamHandlers {
   onText: (delta: string) => void;
   signal: AbortSignal;
+  /** Instructions other than the learning buddy's (e.g. translating, for Look up). */
+  system?: string;
   /** Search internet: Claude may search the web; cited pages are numbered from `firstNumber`. */
   web?: {
     firstNumber: number;
@@ -49,7 +51,7 @@ async function streamClaude(settings: AiSettings, turns: AskTurn[], h: StreamHan
         {
           model: settings.model,
           max_tokens: 16000,
-          system: h.web ? WEB_SYSTEM : ASK_SYSTEM,
+          system: h.system ?? (h.web ? WEB_SYSTEM : ASK_SYSTEM),
           // Chat: answers should come quickly.
           output_config: { effort: "low" },
           // If Claude declines (a safety classifier false positive), let the API
@@ -128,7 +130,7 @@ async function streamOpenAI(settings: AiSettings, turns: AskTurn[], h: StreamHan
       body: JSON.stringify({
         model: settings.model,
         stream: true,
-        messages: [{ role: "system", content: ASK_SYSTEM }, ...turns.map((t) => ({ role: t.role, content: t.text }))],
+        messages: [{ role: "system", content: h.system ?? ASK_SYSTEM }, ...turns.map((t) => ({ role: t.role, content: t.text }))],
       }),
       signal: h.signal,
     });

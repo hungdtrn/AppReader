@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
+import { startFakeDictionary } from "../../../tests/fake-dictionary/server.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(here, "../../../tests/fixtures");
@@ -24,6 +25,7 @@ mkdirSync(SHOTS, { recursive: true });
 let server;
 let ai; // stand-in AI server (milestone 6)
 let engine; // stand-in search engine (Search internet)
+let dictionary; // stand-in Wiktionary (Look up)
 let browser;
 let page;
 const problems = []; // page errors and CSP violations
@@ -145,6 +147,7 @@ before(async () => {
   if (!html.includes('http-equiv="Content-Security-Policy"')) throw new Error("dist/ is not a web build (no CSP tag; was it built by the desktop app?). Run: pnpm --filter @appreader/web build");
   ai = await startMockAI();
   engine = await startFakeSearch();
+  dictionary = await startFakeDictionary();
   server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], {
     cwd: resolve(here, ".."),
     stdio: "ignore",
@@ -180,6 +183,7 @@ before(async () => {
 after(async () => {
   await ai?.close();
   await engine?.close();
+  await dictionary?.close();
   await browser?.close();
   if (server) process.kill(-server.pid);
 });
@@ -243,15 +247,15 @@ describe("web app", { timeout: 420000 }, () => {
     });
   });
 
-  step("W4 selection toolbar: Copy with source, single word puts Search first, Escape closes", async () => {
+  step("W4 selection toolbar: Copy with source, single word puts Look up first, Escape closes", async () => {
     await selectInBook(30);
-    assert.deepEqual(await page.locator(".sel-toolbar > button").allTextContents(), ["✦ Ask", "Search", "Web", "Copy"]);
+    assert.deepEqual(await page.locator(".sel-toolbar > button").allTextContents(), ["✦ Ask", "Look up", "Search", "Web", "Copy"]);
     await page.locator(".sel-toolbar button", { hasText: "Copy" }).click();
     await page.getByText("Copied with source").waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "Bản đồ không phải là lãnh thổ.\n— Maps and Territories, Chương 3: Bản đồ và lãnh thổ");
 
     await selectInBook(3); // one word: "Bản"
-    assert.equal((await page.locator(".sel-toolbar > button").allTextContents())[0], "Search");
+    assert.deepEqual((await page.locator(".sel-toolbar > button").allTextContents()).slice(0, 2), ["Look up", "Search"]);
     await page.keyboard.press("Escape");
     await page.locator(".sel-toolbar").waitFor({ state: "detached" });
   });
@@ -1226,6 +1230,79 @@ describe("web app", { timeout: 420000 }, () => {
     await page.keyboard.press("f");
     await page.waitForFunction(() => document.querySelector(".reader").classList.contains("focus"));
     await page.keyboard.press("Escape");
+    await backToLibrary();
+  });
+
+  // ── Look up: meaning and translation ──────────────────────────────────
+
+  const lookupPopup = () => page.locator(".lookup-popup");
+  const translationRequests = () => ai.requests.filter((r) => JSON.stringify(r.body.messages ?? "").includes("<translate to="));
+
+  step("W54 Look up (L) shows a word's meaning from the dictionary and its translation", async () => {
+    await page.evaluate((url) => localStorage.setItem("appreader.lookup", JSON.stringify({ dictionaryUrl: url })), dictionary.url);
+    await openBook("Maps and Territories");
+    await selectInBook(6); // "Bản đồ"
+    assert.ok(await page.locator(".sel-toolbar").getByRole("button", { name: "Look up" }).isVisible());
+    await page.keyboard.press("l");
+    await lookupPopup().waitFor();
+    assert.equal(await page.locator(".sel-toolbar").count(), 0);
+    assert.equal(await lookupPopup().locator(".lookup-word").textContent(), "Bản đồ");
+    await page.waitForFunction(() => document.querySelector(".lookup-entry li")?.textContent === "a map");
+    assert.equal(await lookupPopup().locator(".lookup-entry .kind").first().textContent(), "Noun · Vietnamese");
+    assert.ok(dictionary.lookups.includes("Bản đồ"));
+    // The browser is English and so is the book's metadata (dc:language en), so the
+    // translation goes into Vietnamese, not English, with the AI you set up.
+    await page.waitForFunction(() => document.querySelector(".lookup-translation")?.textContent === "(Vietnamese) Bản đồ");
+    const req = translationRequests().at(-1);
+    assert.match(JSON.stringify(req.body), /You translate text from a book/);
+    assert.equal(req.body.tools, undefined, "no web search for a translation");
+    // The dictionary's HTML is shown as text: its script never runs.
+    assert.equal(await page.evaluate(() => window.__dictScript), undefined);
+    assert.equal(await bookFrame().evaluate(() => window.__dictScript), undefined);
+    await page.screenshot({ path: join(SHOTS, "lookup.png") });
+  });
+
+  step("W55 the target language is kept; a passage gets only a translation; unknown words say so", async () => {
+    await lookupPopup().locator("select").selectOption("fr");
+    await page.waitForFunction(() => document.querySelector(".lookup-translation")?.textContent === "(French) Bản đồ");
+    assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem("appreader.lookup"))).target, "fr");
+    // More on Wiktionary opens the word's page (in a new tab in the web version).
+    const [tab] = await Promise.all([page.context().waitForEvent("page"), lookupPopup().getByRole("button", { name: "More on Wiktionary" }).click()]);
+    assert.equal(tab.url(), `${dictionary.url}/wiki/B%E1%BA%A3n_%C4%91%E1%BB%93`);
+    await tab.close();
+    await lookupPopup().waitFor({ state: "detached" });
+    // A whole sentence: no dictionary, just the translation (into French, as chosen).
+    await selectInBook(30);
+    await page.locator(".sel-toolbar").getByRole("button", { name: "Look up" }).click();
+    await page.waitForFunction(() => document.querySelector(".lookup-translation")?.textContent === "(French) Bản đồ không phải là lãnh thổ.");
+    assert.equal(await lookupPopup().locator(".lookup-dict").count(), 0);
+    await page.keyboard.press("Escape");
+    await lookupPopup().waitFor({ state: "detached" });
+    // A word the dictionary doesn't have.
+    await selectInBook(13, "Khi đọc sách", 1); // "Khi đọc sách,"
+    await page.keyboard.press("l");
+    await page.waitForFunction(() => /No dictionary entry/.test(document.querySelector(".lookup-dict")?.textContent ?? ""));
+    // Clicking in the book closes it.
+    await clickInBook("Ghi chú tốt");
+    await lookupPopup().waitFor({ state: "detached" });
+    await page.keyboard.press("Escape"); // and the highlight card that click opened
+  });
+
+  step("W56 without AI set up, Look up offers to set it up; the dictionary still works", async () => {
+    const saved = await page.evaluate(() => localStorage.getItem("appreader.ai"));
+    await page.evaluate(() => localStorage.removeItem("appreader.ai"));
+    try {
+      await selectInBook(6);
+      await page.keyboard.press("l");
+      await page.waitForFunction(() => document.querySelector(".lookup-entry li")?.textContent === "a map");
+      await lookupPopup().getByRole("button", { name: "Set up AI" }).click();
+      await lookupPopup().waitFor({ state: "detached" });
+      await page.locator(".companion .ai-settings").waitFor();
+    } finally {
+      await page.evaluate((v) => v && localStorage.setItem("appreader.ai", v), saved);
+    }
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*(401|404)/.test(p));
+    assert.deepEqual(unexpected, []);
     await backToLibrary();
   });
 
