@@ -241,6 +241,16 @@ The `.md` files are the source of truth. The index is a cache that can be delete
 4. Index and search: chunking, keyword + meaning search (on-device model), search panel. ✅
 5. Related list: shown after each highlight, click to link, Load more, search to link. ✅
 6. Ask/Search box: chat with citations, scope, saving to a note. ✅
+   Also built: **Ask AI with the web** (Claude's web search tool, answers cite web pages inline). Currently labelled "Search internet"; it becomes "Ask AI with web" when the built-in search below lands.
+
+## Next (planned)
+
+**Built-in web search** ("Search internet" means a real search page, not an AI):
+- **Desktop:** a Web view in the side panel, beside the book: a real browser view (Tauri child webview) showing your chosen search engine (Google, DuckDuckGo, Bing, or any address with `%s` for the words). Back, forward, address, and a button back to the chat. Links you click open in the same view. Websites there get no access to the vault or app commands (Tauri capabilities stay limited to the app's own pages), with a test that checks it. Tauri marks several webviews in one window as unstable: confirm before building, and fall back to a separate search window if needed.
+- **Web version:** ordinary iframes of Google, DuckDuckGo or Bing are refused by those sites, and Google's embeddable Programmable Search can no longer search the whole web for new engines (since Jan 2026). So: an optional **SearXNG address** setting. When set, its search page appears in the panel; when not, searches open in a new browser tab. Clicked results that refuse framing open in a new tab (or later, as a readable article).
+- Tested on 2026-12-18 with the official SearXNG container: it sends no X-Frame-Options or frame-ancestors header by default, so it shows in an iframe, and searching inside the frame works. Setup: `docs/searxng.md`.
+
+**Reading comfort** (see "ways to avoid friction"; order to be chosen): reading settings (font, spacing, margins, themes, scroll or pages), word lookup and translation in place, footnote and link popups, focus mode and time left in chapter, typing straight into a highlight's note.
 
 ## Prior art
 
