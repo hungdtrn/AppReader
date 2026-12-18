@@ -27,3 +27,11 @@ copy a newer commit and note it here.
   (Android System WebView) that lack `Promise.withResolvers`, `URL.parse` and
   similar. The page itself loads `/polyfills.js` from `index.html` (foliate's
   EPUB code uses `Object.groupBy`). Re-apply this when updating.
+- `paginator.js`, `Paginator.render`, `View.render` and
+  `setStylesImportant`: also return when the section's page has no `<body>`
+  yet. A resize (the phone layout settling as a book opens) can arrive while
+  a section is still loading; its own load lays the page out. It threw
+  "Failed to execute 'createTreeWalker'…", "Cannot destructure property 'style' of 'el' as it is
+  null" or "Cannot read properties of null (reading 'querySelectorAll')"
+  (seen when opening a saved web page on a phone screen). Re-apply this when
+  updating.

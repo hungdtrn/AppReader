@@ -203,6 +203,8 @@ const makeMarginals = (length, part) => Array.from({ length }, () => {
 })
 
 const setStylesImportant = (el, styles) => {
+    // AppReader patch: a page can be laid out before its <body> exists.
+    if (!el) return
     const { style } = el
     for (const [k, v] of Object.entries(styles)) style.setProperty(k, v, 'important')
 }
@@ -283,8 +285,9 @@ class View {
         })
     }
     render(layout) {
-        // AppReader patch: a resize can arrive after the section was unloaded.
-        if (!layout || !this.document) return
+        // AppReader patch: a resize can arrive after the section was unloaded,
+        // or while a page is still loading and has no <body> yet.
+        if (!layout || !this.document?.body) return
         this.#column = layout.flow !== 'scrolled'
         this.#layout = layout
         if (this.#column) this.columnize(layout)
@@ -753,7 +756,9 @@ export class Paginator extends HTMLElement {
         return { height, width, margin, gap, columnWidth }
     }
     render() {
-        if (!this.#view) return
+        // AppReader patch: a resize while a section is still loading (its
+        // document has no <body> yet) waits for the load, which lays it out.
+        if (!this.#view?.document?.body) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,

@@ -1,5 +1,6 @@
 import { DOCUMENT_FORMATS, type Document, type Vault } from "@appreader/core";
-import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AddLinkDialog } from "./articles/AddLinkDialog";
 import { isMobileApp } from "./platform/platform";
 import { enrichDocument } from "./reader/metadata";
 import { SyncControl } from "./sync/SyncControl";
@@ -18,11 +19,52 @@ interface Props {
 
 const ACCEPT = DOCUMENT_FORMATS.map((f) => `.${f}`).join(",");
 
+type View = "all" | "books" | "later" | "archive";
+const VIEWS: { id: View; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "books", label: "Books" },
+  { id: "later", label: "Read later" },
+  { id: "archive", label: "Archive" },
+];
+const VIEW_KEY = "appreader.library.view";
+const isArticle = (d: Document) => d.format === "html";
+
+function inView(d: Document, view: View): boolean {
+  if (view === "books") return !isArticle(d);
+  if (view === "later") return isArticle(d) && d.status !== "archived";
+  if (view === "archive") return isArticle(d) && d.status === "archived";
+  return true;
+}
+
 export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync, synced }: Props) {
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [addingLink, setAddingLink] = useState(false);
+  const [view, setViewState] = useState<View>(() => (VIEWS.some((v) => v.id === localStorage.getItem(VIEW_KEY)) ? (localStorage.getItem(VIEW_KEY) as View) : "all"));
+  const setView = (v: View) => {
+    setViewState(v);
+    localStorage.setItem(VIEW_KEY, v);
+  };
   const fileInput = useRef<HTMLInputElement>(null);
+
+  const shown = useMemo(() => {
+    const list = (docs ?? []).filter((d) => inView(d, view));
+    // Saved pages: newest first.
+    if (view === "later" || view === "archive") list.sort((a, b) => (b.saved ?? b.added).localeCompare(a.saved ?? a.added));
+    return list;
+  }, [docs, view]);
+  const counts = useMemo(() => Object.fromEntries(VIEWS.map((v) => [v.id, (docs ?? []).filter((d) => inView(d, v.id)).length])) as Record<View, number>, [docs]);
+
+  async function setArchived(doc: Document, archived: boolean) {
+    try {
+      await vault.updateDocument(doc, { status: archived ? "archived" : "unread" });
+      setDocs(await vault.listDocuments());
+      setMessage({ kind: "info", text: archived ? `Archived “${doc.title}”.` : `Moved “${doc.title}” back to Read later.` });
+    } catch (e) {
+      setMessage({ kind: "error", text: `Couldn’t change “${doc.title}”: ${e instanceof Error ? e.message : e}` });
+    }
+  }
 
   // One scan at a time: two at once could both adopt the same hand-copied book.
   const scanning = useRef<Promise<void>>(Promise.resolve());
@@ -113,6 +155,9 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync,
         </div>
         <div className="topbar-actions">
           {sync && <SyncControl service={sync} />}
+          <button type="button" onClick={() => setAddingLink(true)}>
+            Add link
+          </button>
           <button type="button" className="primary" onClick={() => fileInput.current?.click()}>
             Add books
           </button>
@@ -148,34 +193,74 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync,
         {docs === null ? null : docs.length === 0 ? (
           <div className="empty">
             <h2>Your library is empty</h2>
-            <p>Add EPUB or PDF books, or drop them anywhere on this window.</p>
+            <p>Add EPUB or PDF books, or drop them anywhere on this window. Save web pages to read later with Add link.</p>
             <button type="button" className="primary" onClick={() => fileInput.current?.click()}>
               Add books
             </button>
           </div>
         ) : (
-          <ul className="grid">
-            {docs.map((doc) => (
-              <li key={doc.id}>
-                <button
-                  type="button"
-                  className="book"
-                  onClick={() => onOpenDocument(doc)}
-                >
-                  <Cover vault={vault} doc={doc} />
-                  <div className="meta">
-                    <span className="title">{doc.title}</span>
-                    {doc.author && <span className="author">{doc.author}</span>}
-                    <div className="progress" aria-label={`${Math.round(doc.progress * 100)}% read`}>
-                      <div style={{ width: `${Math.round(doc.progress * 100)}%` }} />
-                    </div>
-                  </div>
+          <>
+            <nav className="shelf-views" aria-label="Show">
+              {VIEWS.map((v) => (
+                <button key={v.id} type="button" className={view === v.id ? "on" : ""} aria-pressed={view === v.id} onClick={() => setView(v.id)}>
+                  {v.label} <span className="count">{counts[v.id]}</span>
                 </button>
-              </li>
-            ))}
-          </ul>
+              ))}
+            </nav>
+            {shown.length === 0 ? (
+              <p className="empty-view">
+                {view === "later"
+                  ? "Nothing to read later. Save pages with Add link or the AppReader browser extension."
+                  : view === "archive"
+                    ? "Pages you archive after reading are kept here."
+                    : "No books yet."}
+              </p>
+            ) : (
+              <ul className="grid">
+                {shown.map((doc) => (
+                  <li key={doc.id} className={isArticle(doc) ? "article-item" : undefined}>
+                    <button type="button" className="book" onClick={() => onOpenDocument(doc)}>
+                      <Cover vault={vault} doc={doc} />
+                      <div className="meta">
+                        <span className="title" title={doc.title}>
+                          {doc.title}
+                        </span>
+                        {isArticle(doc) ? (
+                          <span className="author">{[doc.site, doc.minutes ? `${doc.minutes} min` : ""].filter(Boolean).join(" · ")}</span>
+                        ) : (
+                          doc.author && <span className="author">{doc.author}</span>
+                        )}
+                        <div className="progress" aria-label={`${Math.round(doc.progress * 100)}% read`}>
+                          <div style={{ width: `${Math.round(doc.progress * 100)}%` }} />
+                        </div>
+                      </div>
+                    </button>
+                    {isArticle(doc) && (
+                      <button type="button" className="link archive-toggle" onClick={() => void setArchived(doc, doc.status !== "archived")}>
+                        {doc.status === "archived" ? "Read later" : "Archive"}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         )}
       </main>
+
+      {addingLink && (
+        <AddLinkDialog
+          vault={vault}
+          sync={sync}
+          onClose={() => setAddingLink(false)}
+          onSaved={async (saved) => {
+            setAddingLink(false);
+            await refresh();
+            setView("later");
+            setMessage({ kind: "info", text: saved.duplicate ? `Already saved: “${saved.title}”.` : `Saved “${saved.title}”.` });
+          }}
+        />
+      )}
 
       {dragging && <div className="drop-overlay">Drop books to add them</div>}
     </div>
@@ -213,7 +298,7 @@ function Cover({ vault, doc }: { vault: Vault; doc: Document }) {
   return (
     <div className={`cover ${doc.format}`}>
       <span className="cover-title">{doc.title}</span>
-      <span className="format">{doc.format.toUpperCase()}</span>
+      <span className="format">{doc.format === "html" ? (doc.site ?? "Web") : doc.format.toUpperCase()}</span>
     </div>
   );
 }

@@ -3,11 +3,12 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ARTICLES } from "../../../tests/fake-web/server.mjs";
 import { chromium, devices } from "playwright";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,9 @@ let cdp;
 const problems = [];
 
 before(async () => {
+  // A preview server killed while starting leaves Vite's lock folder behind,
+  // and the next one then waits for it forever.
+  rmSync(resolve(here, "../node_modules/.vite/lock"), { recursive: true, force: true });
   server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], { cwd: resolve(here, ".."), stdio: "ignore", detached: true });
   browser = await chromium.launch();
   const ctx = await browser.newContext({ ...devices["Pixel 7"] });
@@ -43,14 +47,15 @@ before(async () => {
   });
   page = await ctx.newPage();
   cdp = await ctx.newCDPSession(page);
-  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}\n${e.stack ?? ""}`));
   page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
   for (let i = 0; ; i++) {
     try {
       await page.goto(URL);
       break;
     } catch (e) {
-      if (i > 60) throw e;
+      // The preview server can take a while on a busy machine.
+      if (i > 240) throw e;
       await new Promise((r) => setTimeout(r, 250));
     }
   }
@@ -97,7 +102,7 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.locator(".book", { hasText: "Thinking Test PDF" }).waitFor();
     const { width } = viewport();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
-    for (const name of ["Sync", "Add books"]) {
+    for (const name of ["Sync", "Add link", "Add books"]) {
       const b = await page.getByRole("button", { name }).first().boundingBox();
       assert.ok(b && b.x >= 0 && b.x + b.width <= width, `${name} is on screen`);
       assert.ok(b.height >= 40, `${name} is big enough to tap (${b.height}px)`);
@@ -192,5 +197,30 @@ describe("phone layout", { timeout: 180000 }, () => {
     assert.equal(hit?.trim(), "Connect");
     await page.screenshot({ path: join(SHOTS, "phone-sync.png") });
     assert.deepEqual(problems, []);
+  });
+  step("P7 a saved web page reads full width; the library views and Add link fit the screen", async () => {
+    await page.keyboard.press("Escape");
+    await page.locator(".sync-dialog").waitFor({ state: "detached" });
+    await page.locator("input[type=file]").setInputFiles({ name: "How maps lie.html", mimeType: "text/html", buffer: Buffer.from(ARTICLES["/articles/maps"].html) });
+    await page.getByText("Added 1 book").waitFor({ timeout: 20000 });
+    const { width, height } = viewport();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
+    const views = await box(".shelf-views");
+    assert.ok(views.x >= 0 && views.x + views.width <= width, "the views fit");
+    await page.getByRole("button", { name: "Add link" }).tap();
+    const d = await box(".add-link");
+    assert.ok(d.x >= 0 && d.x + d.width <= width && d.y >= 0 && d.y + d.height <= height, "Add link fits the screen");
+    await page.getByRole("dialog", { name: "Add link" }).getByRole("button", { name: "Cancel" }).tap();
+    await page.locator(".book", { hasText: "How maps lie" }).tap();
+    await page.locator(".reader-status").waitFor({ state: "detached", timeout: 20000 });
+    const frame = page.frames().find((f) => f !== page.mainFrame() && f.url().startsWith("blob:"));
+    assert.match(await frame.locator("body").textContent(), /A cartographer measuring a coastline/);
+    const v = await box(".book-view");
+    assert.ok(v.width >= width - 2, `full width (${v.width} of ${width})`);
+    await page.screenshot({ path: join(SHOTS, "phone-article.png") });
+    // The page's own onerror= handlers are reported as blocked when the page
+    // is read (they never run, and are removed before it is shown).
+    assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
+    assert.equal(await frame.locator("[onerror], script").count(), 0);
   });
 });

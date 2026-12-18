@@ -405,7 +405,7 @@ export async function fetchPage(url: string, fetchImpl: typeof fetch, maxBytes =
     });
   } catch (e) {
     clearTimeout(timer);
-    throw new ArticleError("fetch_failed", `Couldn't load ${u.host}: ${(e as Error).name === "AbortError" ? "it took too long" : (e as Error).message}.`);
+    throw new ArticleError("fetch_failed", `Couldn't load ${u.host}: ${(e as Error).name === "AbortError" ? "it took too long" : e instanceof Error ? e.message : String(e)}.`);
   }
   try {
     if (!res.ok) throw new ArticleError("fetch_failed", `${u.host} answered ${res.status}${res.statusText ? ` ${res.statusText}` : ""}.`);

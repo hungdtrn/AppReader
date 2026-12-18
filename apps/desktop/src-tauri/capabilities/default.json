@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Main window: pick a vault folder and read/write files inside it.",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "dialog:allow-open",
@@ -14,6 +16,23 @@
     "fs:allow-exists",
     "fs:allow-mkdir",
     "fs:allow-remove",
-    "fs:allow-stat"
+    "fs:allow-stat",
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "https://*:*"
+        },
+        {
+          "url": "http://*"
+        },
+        {
+          "url": "http://*:*"
+        }
+      ]
+    }
   ]
 }

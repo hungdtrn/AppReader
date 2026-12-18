@@ -13,7 +13,8 @@ pub fn run() {
         // On phones the vault lives in the app's own storage instead.
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_persisted_scope::init())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_http::init());
     // A second browser view inside the window needs desktop webviews; on
     // phones, Search internet uses your SearXNG in the panel instead.
     #[cfg(desktop)]

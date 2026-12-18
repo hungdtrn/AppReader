@@ -14,6 +14,7 @@ import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
 import { startFakeDictionary } from "../../../tests/fake-dictionary/server.mjs";
 import { startSyncServer } from "../../../tests/sync-server/start.mjs";
+import { startFakeWeb } from "../../../tests/fake-web/server.mjs";
 import { networkInterfaces } from "node:os";
 
 const SHOTS = process.env.E2E_SCREENSHOTS ?? join(tmpdir(), "appreader-e2e-shots");
@@ -144,8 +145,11 @@ before(async () => {
 // the test process alive.
 let sync;
 
+let web; // a stand-in website (v3 read later)
+
 after(async () => {
   await sync?.stop().catch(() => {});
+  await web?.close();
   await ai?.close();
   await engine?.close();
   await dictionary?.close();
@@ -166,7 +170,7 @@ const step = (name, fn) =>
     }
   });
 
-describe("desktop app", { timeout: 600000 }, () => {
+describe("desktop app", { timeout: 780000 }, () => {
   step("D1 launches and shows the welcome screen", async () => {
     await (await b.$("button=Open vault folder…")).waitForExist({ timeout: 20000 });
     assert.equal(await text("h1"), "AppReader");
@@ -917,7 +921,59 @@ describe("desktop app", { timeout: 600000 }, () => {
     await waitFor(() => serverFile("notes", "My idea.md").includes("Edited in Obsidian."), { message: "edit uploaded", timeout: 20000 });
     await b.keys(["Escape"]);
     await h.screenshot(join(SHOTS, "sync.png"));
-    await sync.stop();
-    sync = undefined;
+  });
+
+  // ── v3: read later ───────────────────────────────────────────────────
+  const vaultNow = () => b.execute(() => localStorage.getItem("appreader.lastVaultPath"));
+  async function addLink(url) {
+    await (await b.$("button=Add link")).click();
+    await (await b.$(".add-link")).waitForExist();
+    await fill("Web address", url);
+    await (await (await b.$(".add-link")).$("button=Save")).click();
+  }
+  const banner = () => text(".banner span");
+
+  step("D42 Add link with a sync server: the page arrives in the vault folder, opens with its picture, and Archive marks it read", async () => {
+    web = await startFakeWeb();
+    await addLink(`${web.url}/articles/maps`);
+    await waitFor(async () => (await banner()) === "Saved “How maps lie”.", { message: "saved", timeout: 30000 });
+    const folder = await vaultNow();
+    assert.ok(existsSync(join(folder, "documents", "How maps lie.html")), "page in the vault folder");
+    assert.match(readFileSync(join(folder, "documents", "How maps lie.html"), "utf8"), /src="data:image\/png;base64,/);
+    assert.match(readFileSync(join(folder, "books", "How maps lie.md"), "utf8"), /^status: unread$/m);
+    assert.deepEqual(web.requests, ["/articles/maps", "/img/coast.png"], "the server downloaded it");
+    await openBook("How maps lie");
+    await waitFor(async () => (await bookFrameInfo()).text.includes("How maps lie"), { message: "article text" });
+    const picture = await b.execute(() => document.querySelector("foliate-view").renderer.getContents()[0]?.doc?.querySelector("img")?.naturalWidth);
+    assert.equal(picture, 4, "the picture inside the page draws");
+    await (await b.$("button=Archive")).click();
+    await (await b.$(".library")).waitForExist({ timeout: 15000 });
+    await waitFor(() => /^status: archived$/m.test(readFileSync(join(folder, "books", "How maps lie.md"), "utf8")), { message: "archived in the note" });
+  });
+
+  step("D43 Add link without a sync server: the desktop app downloads the page itself; a page saved before isn't saved twice", async () => {
+    // Disconnect.
+    await (await b.$(".sync-chip")).click();
+    await (await (await b.$(".sync-dialog")).$("button=Disconnect")).click();
+    await waitFor(async () => (await b.execute(() => document.querySelector(".sync-chip")?.dataset.syncState)) === "off", { message: "disconnected" });
+    await b.keys(["Escape"]);
+    web.requests.length = 0;
+    await addLink(`${web.url}/old-address`);
+    await waitFor(async () => (await banner()) === "Saved “A second article”.", { message: "saved by the app", timeout: 30000 });
+    assert.deepEqual(web.requests, ["/old-address", "/articles/second"], "downloaded by the app (following the redirect)");
+    const folder = await vaultNow();
+    const note = readFileSync(join(folder, "books", "A second article.md"), "utf8");
+    assert.match(note, new RegExp(`^url: ${web.url}/articles/second$`, "m"));
+    assert.match(readFileSync(join(folder, "documents", "A second article.html"), "utf8"), /Paragraph 6: every atlas/);
+    await waitFor(async () => (await texts(".article-item .title")).includes("A second article"), { message: "in Read later" });
+
+    await addLink(`${web.url}/articles/second#comments`);
+    await waitFor(async () => (await banner()) === "Already saved: “A second article”.", { message: "already saved" });
+    assert.equal(readdirSync(join(folder, "documents")).filter((f) => f.startsWith("A second article")).length, 1);
+
+    await addLink(`${web.url}/login`);
+    await waitFor(async () => /no article text/.test((await text(".add-link [role=alert]")) ?? ""), { message: "explains the sign-in page" });
+    await (await (await b.$(".add-link")).$("button=Cancel")).click();
+    await h.screenshot(join(SHOTS, "read-later.png"));
   });
 });

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type Annotation, createView, type FoliateView, loadFoliate, type RelocateDetail, type TocItem } from "./foliate";
 import { HighlightCard } from "./HighlightCard";
 import { COLOR_HEX, contextOf, drawHighlight, drawInPage, reanchor } from "./highlight-dom";
-import { readBookFile } from "./metadata";
+import { openBook } from "./metadata";
 import { elementRectInWindow, type NoteContent, readNote } from "./links";
 import { NotePopup } from "./NotePopup";
 import { LookupPopup } from "./LookupPopup";
@@ -529,12 +529,12 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
     docRef.current = doc;
 
     (async () => {
-      const file = await readBookFile(vault, doc);
+      const opening = openBook(vault, doc);
       view = await createView();
       if (cancelled || !containerRef.current) return;
       viewRef.current = view;
       containerRef.current.append(view);
-      const book = await (await loadFoliate()).makeBook(file);
+      const book = await opening;
       // PDFs: one page at a time, centred (foliate otherwise lays pages out as a book spread).
       if (doc.format === "pdf" && book.rendition) book.rendition.spread = "none";
       await view.open(book);
@@ -806,6 +806,15 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
     onClose(docRef.current);
   }
 
+  // Saved web pages: Archive when you've read it (back to the library), or back to Read later.
+  const [archived, setArchived] = useState(doc.status === "archived");
+  async function toggleArchived() {
+    await flushSave();
+    docRef.current = await vault.updateDocument(docRef.current, { status: archived ? "unread" : "archived" });
+    if (archived) setArchived(false);
+    else onClose(docRef.current);
+  }
+
   const fraction = location && Number.isFinite(location.fraction) ? location.fraction : doc.progress;
   const chapter = location?.tocItem?.label;
 
@@ -823,6 +832,11 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
         </div>
         <div className="reader-tools">
           {sync?.getStatus().connected && <SyncControl service={sync} />}
+          {doc.format === "html" && (
+            <button type="button" onClick={() => void toggleArchived()} title={archived ? "Move back to Read later" : "Done reading: archive it and go back to the library"}>
+              {archived ? "Unarchive" : "Archive"}
+            </button>
+          )}
           <button type="button" onClick={() => showPanel(!panelOpen)} aria-expanded={panelOpen} title="Search (Ctrl+K)">
             Search
           </button>

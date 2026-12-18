@@ -4,7 +4,7 @@
 import type { Block, Document, Vault } from "@appreader/core";
 import type { FoliateBook, TocItem } from "../reader/foliate";
 import { formatLang, loadFoliate } from "../reader/foliate";
-import { readBookFile } from "../reader/metadata";
+import { openBook, readBookFile } from "../reader/metadata";
 
 interface CFIModule {
   fromRange(range: Range): string;
@@ -63,10 +63,9 @@ async function tocLabels(book: FoliateBook & { splitTOCHref?(href: string): Prom
 }
 
 export async function readBookBlocks(vault: Vault, doc: Document): Promise<Block[]> {
-  const file = await readBookFile(vault, doc);
-  if (doc.format === "pdf") return readPdf(new Uint8Array(await file.arrayBuffer()));
+  if (doc.format === "pdf") return readPdf(new Uint8Array(await (await readBookFile(vault, doc)).arrayBuffer()));
 
-  const book = (await (await loadFoliate()).makeBook(file)) as FoliateBook & { splitTOCHref?(href: string): Promise<[number, unknown]> };
+  const book = (await openBook(vault, doc)) as FoliateBook & { splitTOCHref?(href: string): Promise<[number, unknown]> };
   const CFI = await loadCFI();
   const labels = await tocLabels(book);
   const blocks: Block[] = [];

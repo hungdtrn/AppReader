@@ -120,6 +120,28 @@ export class SyncService {
     this.start();
   }
 
+  /**
+   * Has the server download and save a web page (read later), then syncs so
+   * it arrives here. Throws the server's explanation if it can't.
+   */
+  async saveArticle(pageUrl: string, tags: string[] = []): Promise<{ title: string; notePath: string; duplicate: boolean }> {
+    if (!this.settings) throw new Error("Not connected to a sync server.");
+    let res: Response;
+    try {
+      res = await fetch(`${this.settings.url}/api/articles`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.settings.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: pageUrl, tags }),
+      });
+    } catch {
+      throw new Error("Can't reach your sync server.");
+    }
+    const body = (await res.json().catch(() => ({}))) as { title?: string; notePath?: string; duplicate?: boolean; message?: string };
+    if (!res.ok) throw new Error(body.message ?? `The sync server answered ${res.status}.`);
+    await this.syncNow().catch(() => null);
+    return { title: body.title ?? pageUrl, notePath: body.notePath ?? "", duplicate: !!body.duplicate };
+  }
+
   /** Stops syncing this vault. The files stay; the server keeps its copy. */
   async disconnect(): Promise<void> {
     this.stop();

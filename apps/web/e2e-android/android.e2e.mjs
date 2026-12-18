@@ -20,6 +20,7 @@ import { _android as android } from "playwright";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { startSyncServer } from "../../../tests/sync-server/start.mjs";
+import { startFakeWeb } from "../../../tests/fake-web/server.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(here, "../../../tests/fixtures");
@@ -30,6 +31,7 @@ const APK = process.env.APK;
 let androidDevice;
 let page;
 let sync;
+let web; // a stand-in website (v3 read later)
 const problems = [];
 const consoleLog = []; // every console message, printed when a step fails
 
@@ -218,6 +220,7 @@ before(async () => {
 after(async () => {
   await stop().catch(() => {});
   await sync?.stop();
+  await web?.close();
   await androidDevice?.close().catch(() => {});
 });
 
@@ -304,5 +307,29 @@ describe("Android app", { timeout: 600_000 }, () => {
     await page.locator(".book", { hasText: "Maps and Territories" }).waitFor({ timeout: 60_000 });
     await page.locator('.sync-chip[data-sync-state="ok"]').waitFor({ timeout: 60_000 });
     assert.deepEqual(problems, []);
+  });
+
+  step("A8 Add link on the phone: the server saves the page, it syncs back, and it reads full width", async () => {
+    web = await startFakeWeb(); // on this machine: the sync server downloads from it
+    await page.getByRole("button", { name: "Add link" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add link" });
+    await dialog.getByLabel("Web address").fill(`${web.url}/articles/maps`);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await page.getByText("Saved “How maps lie”.").waitFor({ timeout: 60_000 });
+    assert.deepEqual(web.requests, ["/articles/maps", "/img/coast.png"], "the server downloaded it, not the phone");
+    await eventually(async () => (await deviceFiles()).includes("documents/How maps lie.html"), "the page on the phone", 60_000);
+    await page.locator(".book", { hasText: "How maps lie" }).click();
+    await page.locator(".reader-status").waitFor({ state: "detached", timeout: 60_000 });
+    await eventually(async () => {
+      const f = bookFrame();
+      return f && /A cartographer measuring a coastline/.test(await f.locator("body").textContent());
+    }, "the article's text");
+    const width = await page.evaluate(() => window.innerWidth);
+    const view = await page.locator(".book-view").boundingBox();
+    assert.ok(view.width >= width - 2, `full width (${view.width} of ${width})`);
+    await page.getByRole("button", { name: "Archive" }).click();
+    await page.locator(".library").waitFor();
+    await eventually(async () => /^status: archived$/m.test(await readFile(join(sync.vaultDir, "books", "How maps lie.md"), "utf8")), "archived on the server", 60_000);
+    assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
   });
 });

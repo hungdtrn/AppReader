@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -16,6 +16,7 @@ import { startMockAI } from "../../../tests/mock-ai/server.mjs";
 import { startFakeSearch } from "../../../tests/fake-search/server.mjs";
 import { startFakeDictionary } from "../../../tests/fake-dictionary/server.mjs";
 import { startSyncServer } from "../../../tests/sync-server/start.mjs";
+import { startFakeWeb } from "../../../tests/fake-web/server.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(here, "../../../tests/fixtures");
@@ -29,6 +30,7 @@ let ai; // stand-in AI server (milestone 6)
 let engine; // stand-in search engine (Search internet)
 let dictionary; // stand-in Wiktionary (Look up)
 let sync; // the real sync server (v2)
+let web; // a stand-in website (v3 read later)
 let browser;
 let page;
 const problems = []; // page errors and CSP violations
@@ -151,6 +153,9 @@ before(async () => {
   ai = await startMockAI();
   engine = await startFakeSearch();
   dictionary = await startFakeDictionary();
+  // A preview server killed while starting leaves Vite's lock folder behind,
+  // and the next one then waits for it forever.
+  rmSync(resolve(here, "../node_modules/.vite/lock"), { recursive: true, force: true });
   server = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORT), "--strictPort"], {
     cwd: resolve(here, ".."),
     stdio: "ignore",
@@ -177,7 +182,8 @@ before(async () => {
       await page.goto(URL);
       break;
     } catch (e) {
-      if (i > 60) throw e;
+      // The preview server can take a while on a busy machine.
+      if (i > 240) throw e;
       await new Promise((r) => setTimeout(r, 250));
     }
   }
@@ -188,6 +194,7 @@ after(async () => {
   await engine?.close();
   await dictionary?.close();
   await sync?.stop();
+  await web?.close();
   await browser?.close();
   if (server) process.kill(-server.pid);
 });
@@ -203,7 +210,7 @@ const step = (name, fn) =>
     }
   });
 
-describe("web app", { timeout: 420000 }, () => {
+describe("web app", { timeout: 720000 }, () => {
   step("W1 welcome screen offers a folder and browser storage", async () => {
     await page.getByRole("button", { name: "Open vault folder…" }).waitFor();
     await page.getByRole("button", { name: "Try it in browser storage" }).click();
@@ -1510,6 +1517,143 @@ describe("web app", { timeout: 420000 }, () => {
     assert.equal(await chip(page2).getAttribute("data-sync-state"), "off");
     assert.doesNotMatch(await page2.evaluate(() => JSON.stringify(localStorage)), /ar_dev_/);
     await page2.context().close();
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*(401|404)/.test(p));
+    assert.deepEqual(unexpected, []);
+  });
+  // ── v3: read later ────────────────────────────────────────────────────
+  const addLink = async (url, tags = "") => {
+    await page.getByRole("button", { name: "Add link" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add link" });
+    await dialog.getByLabel("Web address").fill(url);
+    if (tags) await dialog.getByLabel(/Tags/).fill(tags);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    return dialog;
+  };
+  const shelfView = (name) => page.locator(".shelf-views button", { hasText: name });
+
+  step("W63 Add link (with a sync server): the server saves the page and it arrives in Read later", async () => {
+    web = await startFakeWeb();
+    if (!(await page.locator(".library").count())) await backToLibrary();
+    const dialog = await addLink(`${web.url}/articles/maps?utm_source=newsletter`, "maps, models");
+    await dialog.waitFor({ state: "detached", timeout: 20000 });
+    await page.getByText("Saved “How maps lie”.").waitFor();
+    // The server downloaded the page and its picture; the browser didn't.
+    assert.deepEqual(web.requests, ["/articles/maps?utm_source=newsletter", "/img/coast.png"]);
+    assert.equal(await shelfView("Read later").getAttribute("aria-pressed"), "true");
+    const card = page.locator(".article-item", { hasText: "How maps lie" });
+    await card.waitFor();
+    assert.equal(await card.locator(".author").textContent(), "The Cartographer · 1 min");
+    // Saved on the server and synced here: a clean page with the picture inside.
+    const html = await vaultFile("documents", "How maps lie.html");
+    assert.match(html, /Paragraph 10: every summary/);
+    assert.match(html, /src="data:image\/png;base64,/);
+    assert.doesNotMatch(html, /<script|Newsletter|tracker|onerror/);
+    const note = await vaultFile("books", "How maps lie.md");
+    assert.match(note, /^format: html$/m);
+    assert.match(note, /^status: unread$/m);
+    assert.match(note, new RegExp(`^url: ${web.url}/articles/maps$`, "m"));
+    assert.match(note, /^tags:\n {2}- maps\n {2}- models$/m);
+  });
+
+  step("W64 an article opens like a book: text, picture, contents, highlights and search", async () => {
+    await openBook("How maps lie");
+    const frame = bookFrame();
+    assert.match(await frame.locator("body").textContent(), /A cartographer measuring a coastline/);
+    await frame.waitForFunction(() => document.querySelector("img")?.naturalWidth === 4, null, { timeout: 10000 });
+    assert.equal(await frame.locator("script, iframe, form, nav").count(), 0);
+    await page.getByRole("button", { name: "Contents" }).click();
+    assert.deepEqual(await page.locator(".toc li button").allTextContents(), ["How maps lie", "The coastline problem", "What to do about it"]);
+    await page.locator(".toc li button", { hasText: "What to do about it" }).click();
+    await page.waitForFunction(() => /What to do about it/.test(document.querySelector(".reader-title").textContent), null, { timeout: 8000 });
+    // Highlight: a note that points at this article.
+    const before = (await highlightNotes()).length;
+    await selectInBook(20, "Paragraph 9: every summary");
+    await page.locator('.sel-toolbar [aria-label^="Highlight"]').first().click();
+    const notes = await waitForNotes(before + 1);
+    const note = notes.find((n) => n.text.includes("Paragraph 9: every"));
+    assert.ok(note, "highlight note");
+    const docId = /^id: (\S+)$/m.exec(await vaultFile("books", "How maps lie.md"))[1];
+    assert.equal(note.fm.document, docId);
+    await page.keyboard.press("Escape");
+    // Search finds the article's text.
+    await indexReady();
+    await page.keyboard.press("Control+k");
+    await search("cartographer coastline ruler");
+    assert.ok((await resultTitles()).some((t) => t.startsWith("How maps lie")), `titles: ${await resultTitles()}`);
+    await page.keyboard.press("Escape");
+  });
+
+  step("W65 Archive from the reader goes back to the library; the Archive view has it; Read later brings it back", async () => {
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await page.locator(".library").waitFor();
+    assert.match(await vaultFile("books", "How maps lie.md"), /^status: archived$/m);
+    assert.equal(await page.locator(".article-item", { hasText: "How maps lie" }).count(), 0, "gone from Read later");
+    assert.match(await shelfView("Read later").textContent(), /Read later 0/);
+    await shelfView("Archive").click();
+    const card = page.locator(".article-item", { hasText: "How maps lie" });
+    await card.getByRole("button", { name: "Read later" }).click();
+    await page.getByText("Moved “How maps lie” back to Read later.").waitFor();
+    assert.match(await vaultFile("books", "How maps lie.md"), /^status: unread$/m);
+    await shelfView("Books").click();
+    assert.ok(!(await page.locator(".meta .title").allTextContents()).includes("How maps lie"), "Books shows books only");
+    await shelfView("All").click();
+  });
+
+  step("W66 the same page again is not saved twice; pages that can't be saved say why", async () => {
+    web.requests.length = 0;
+    const seen = problems.length;
+    let dialog = await addLink(`${web.url}/articles/maps#top`);
+    await dialog.waitFor({ state: "detached", timeout: 15000 });
+    await page.getByText("Already saved: “How maps lie”.").waitFor();
+    assert.deepEqual(web.requests, [], "nothing downloaded again");
+    assert.deepEqual((await vaultList("documents")).filter((n) => n.endsWith(".html")), ["How maps lie.html"]);
+    for (const [path, why] of [
+      ["/login", /no article text/],
+      ["/report.pdf", /isn't a web page/],
+      ["/missing", /answered 404/],
+    ]) {
+      dialog = await addLink(`${web.url}${path}`);
+      await dialog.getByRole("alert").filter({ hasText: why }).waitFor({ timeout: 15000 });
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+    }
+    // The browser logs the server's refusals of these pages (expected here only).
+    for (let i = problems.length - 1; i >= seen; i--) if (/status of (422|502)/.test(problems[i])) problems.splice(i, 1);
+  });
+
+  step("W67 a page saved from another device (the browser extension) appears by itself", async () => {
+    const device = await (await fetch(`${sync.url}/api/devices`, { method: "POST", headers: { Authorization: `Bearer ${sync.admin}`, "Content-Type": "application/json" }, body: '{"name":"Browser extension"}' })).json();
+    const res = await fetch(`${sync.url}/api/articles`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${device.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ url: `${web.url}/articles/vietnamese`, html: (await (await fetch(`${web.url}/articles/vietnamese`)).text()) }),
+    });
+    assert.equal(res.status, 201);
+    await page.locator(".article-item", { hasText: "Bản đồ và lãnh thổ" }).waitFor({ timeout: 20000 });
+    assert.match(await page.locator(".article-item", { hasText: "Bản đồ và lãnh thổ" }).locator(".author").textContent(), /^Báo Bản Đồ · 1 min$/);
+  });
+
+  step("W68 the browser version without a sync server explains it can't download pages", async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    const p = await ctx.newPage();
+    await p.goto(URL);
+    await p.getByRole("button", { name: "Try it in browser storage" }).click();
+    await p.getByText("Your library is empty").waitFor();
+    await p.getByRole("button", { name: "Add link" }).click();
+    const dialog = p.getByRole("dialog", { name: "Add link" });
+    await dialog.getByText(/can't download other websites/).waitFor();
+    await dialog.getByLabel("Web address").fill(`${web.url}/articles/second`);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.getByRole("alert").filter({ hasText: /connect a sync server/i }).waitFor();
+    await ctx.close();
+  });
+
+  step("W69 an HTML file added like a book opens as an article; no errors anywhere", async () => {
+    await page.locator("input[type=file]").setInputFiles({ name: "Saved page.html", mimeType: "text/html", buffer: Buffer.from(`<html><head><title>A page saved by hand</title></head><body><h1>A page saved by hand</h1><p>Hand-saved text about maps.</p><script>window.parent.hacked = 1</script></body></html>`) });
+    await page.getByText("Added 1 book").waitFor({ timeout: 15000 });
+    await openBook("A page saved by hand");
+    assert.match(await bookFrame().locator("body").textContent(), /Hand-saved text about maps/);
+    assert.equal(await page.evaluate(() => window.hacked), undefined);
+    await backToLibrary();
     const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*(401|404)/.test(p));
     assert.deepEqual(unexpected, []);
   });

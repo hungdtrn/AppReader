@@ -1,5 +1,6 @@
 import type { Document, Vault } from "@appreader/core";
-import { formatContributors, formatLang, loadFoliate } from "./foliate";
+import { makeArticleBook } from "./article-book";
+import { type FoliateBook, formatContributors, formatLang, loadFoliate } from "./foliate";
 
 const MIME: Record<string, string> = {
   epub: "application/epub+zip",
@@ -8,6 +9,7 @@ const MIME: Record<string, string> = {
   fb2: "application/x-fictionbook+xml",
   mobi: "application/x-mobipocket-ebook",
   azw3: "application/vnd.amazon.ebook",
+  html: "text/html",
 };
 
 /** Reads a document's file from the vault as a File, ready for foliate-js. */
@@ -15,6 +17,12 @@ export async function readBookFile(vault: Vault, doc: Document): Promise<File> {
   const bytes = await vault.readDocumentFile(doc);
   const name = doc.source.split("/").pop() ?? `book.${doc.format}`;
   return new File([bytes as Uint8Array<ArrayBuffer>], name, { type: MIME[doc.format] ?? "" });
+}
+
+/** Opens a document for foliate-js: book files as they are, saved web pages as an article book. */
+export async function openBook(vault: Vault, doc: Document): Promise<FoliateBook> {
+  if (doc.format === "html") return makeArticleBook(new TextDecoder().decode(await vault.readDocumentFile(doc)));
+  return (await loadFoliate()).makeBook(await readBookFile(vault, doc));
 }
 
 /**
@@ -25,8 +33,7 @@ export async function readBookFile(vault: Vault, doc: Document): Promise<File> {
  */
 export async function enrichDocument(vault: Vault, doc: Document, attempt = 0): Promise<Document> {
   try {
-    const { makeBook } = await loadFoliate();
-    const book = await makeBook(await readBookFile(vault, doc));
+    const book = await openBook(vault, doc);
     const title = formatLang(book.metadata?.title).trim();
     const author = formatContributors(book.metadata?.author).trim();
 

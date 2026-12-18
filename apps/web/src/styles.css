@@ -276,6 +276,42 @@ button:focus-visible {
   background: linear-gradient(160deg, #7a3b2e, #5b2a20);
 }
 
+.cover.html {
+  background: linear-gradient(160deg, #2f5d50, #214239);
+}
+
+/* Library views: All · Books · Read later · Archive */
+.shelf-views {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.shelf-views button {
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+.shelf-views button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.shelf-views .count {
+  opacity: 0.7;
+  font-size: 0.85em;
+  margin-left: 2px;
+}
+.empty-view {
+  color: var(--muted);
+  padding: 8vh 0;
+  text-align: center;
+}
+.article-item .archive-toggle {
+  font-size: 0.8rem;
+  padding: 2px 0;
+  margin-top: 2px;
+}
+
 .cover-title {
   font-family: Georgia, "Times New Roman", serif;
   font-size: 1.05rem;
@@ -1134,7 +1170,7 @@ button.danger { color: #b42318; }
     padding: 10px 12px;
   }
   .topbar .vault-name { display: none; }
-  .topbar-actions { margin-left: auto; flex-wrap: wrap; }
+  .topbar-actions { margin-left: auto; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; justify-content: flex-end; }
   .shelf { padding: 12px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 14px; }
 
