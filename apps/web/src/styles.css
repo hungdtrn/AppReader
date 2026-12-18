@@ -1010,3 +1010,22 @@ button.danger { color: #b42318; }
 .rs-reset { align-self: flex-start; font-size: 12px; }
 /* PDFs keep their own colours; in the dark theme their pages are inverted. */
 :root[data-pdf-dark] .book-view.fixed-layout foliate-view { filter: invert(0.88) hue-rotate(180deg); }
+
+/* Footnote popup */
+.note-popup {
+  position: fixed;
+  z-index: 40;
+  width: min(380px, calc(100vw - 16px));
+  max-height: 45vh;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  font-size: 14px;
+}
+.note-popup-head { display: flex; justify-content: space-between; align-items: center; }
+.note-popup-head .kind { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.note-popup-text { margin: 6px 0 10px; line-height: 1.5; }

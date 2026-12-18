@@ -1105,4 +1105,65 @@ describe("web app", { timeout: 420000 }, () => {
     await backToLibrary();
   });
 
+
+  // ── Footnotes and links in the book ───────────────────────────────────
+
+  /** Clicks an element (by CSS selector) inside the book page, like a person. */
+  async function clickInBookOn(selector) {
+    const frame = bookFrame();
+    const box = await frame.evaluate((sel) => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, selector);
+    const fb = await (await frame.frameElement()).boundingBox();
+    await page.mouse.click(fb.x + box.x, fb.y + box.y);
+  }
+  const popup = () => page.locator(".note-popup");
+
+  step("W48 a footnote shows in a popup by its link; Go to note jumps there, with Back", async () => {
+    await page.locator('input[type="file"]').setInputFiles([join(FIXTURES, "notes-book.epub")]);
+    await page.waitForFunction(() => [...document.querySelectorAll(".meta .title")].some((e) => e.textContent === "Notes and Links"));
+    await openBook("Notes and Links");
+    await clickInBookOn("#ref1");
+    await popup().waitFor();
+    assert.equal(await popup().locator(".kind").textContent(), "Endnote");
+    assert.equal(await popup().locator(".note-popup-text").textContent(), "Endnote one: slow rivers carve wide plains.");
+    assert.match(await page.locator(".reader-title").textContent(), /Chapter 1: Notes/, "still on the page");
+    await page.keyboard.press("Escape");
+    await popup().waitFor({ state: "detached" });
+    await clickInBookOn("#ref2");
+    await popup().waitFor();
+    assert.equal(await popup().locator(".kind").textContent(), "Footnote");
+    assert.equal(await popup().locator(".note-popup-text").textContent(), "Footnote two: valleys guide roads.");
+    // A click on the page closes it.
+    await clickInBookOn("#p-internal");
+    await popup().waitFor({ state: "detached" });
+    await clickInBookOn("#ref1");
+    await popup().getByRole("button", { name: "Go to note" }).click();
+    await page.waitForFunction(() => /Notes$/.test(document.querySelector(".reader-title")?.textContent ?? "") || !!document.querySelector(".back-chip"));
+    await page.locator(".back-chip").waitFor();
+    await page.locator(".back-chip").click();
+    await page.waitForFunction(() => /Chapter 1: Notes/.test(document.querySelector(".reader-title")?.textContent ?? ""));
+  });
+
+  step("W49 a link to another chapter jumps there, and Back returns", async () => {
+    await clickInBookOn("#to-ch2");
+    await page.waitForFunction(() => /Chapter 2: Far/.test(document.querySelector(".reader-title")?.textContent ?? ""));
+    assert.equal(await popup().count(), 0, "not a footnote");
+    await page.locator(".back-chip").click();
+    await page.waitForFunction(() => /Chapter 1: Notes/.test(document.querySelector(".reader-title")?.textContent ?? ""));
+  });
+
+  step("W50 a web link opens in a new tab in the web version", async () => {
+    await page.context().route("https://example.org/**", (r) => r.fulfill({ contentType: "text/html", body: "<h1>maps</h1>" }));
+    const tab = page.waitForEvent("popup");
+    await clickInBookOn("#web");
+    const t = await tab;
+    assert.equal(t.url(), "https://example.org/maps");
+    await t.close();
+    const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*401/.test(p));
+    assert.equal(unexpected.length, 0, unexpected.join("\n"));
+    await backToLibrary();
+  });
+
 });

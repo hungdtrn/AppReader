@@ -8,6 +8,9 @@ import { type Annotation, createView, type FoliateView, loadFoliate, type Reloca
 import { HighlightCard } from "./HighlightCard";
 import { COLOR_HEX, contextOf, drawHighlight, drawInPage, reanchor } from "./highlight-dom";
 import { readBookFile } from "./metadata";
+import { elementRectInWindow, type NoteContent, readNote } from "./links";
+import { NotePopup } from "./NotePopup";
+import { isDesktop } from "../platform/platform";
 import { type BookSelection, HIGHLIGHT_COLORS, type SelectionAction, SelectionToolbar } from "./SelectionToolbar";
 
 interface Props {
@@ -73,6 +76,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
   const [quick, setQuick] = useState(() => localStorage.getItem(QUICK_KEY) === "1");
   const [panelOpen, setPanelOpen] = useState(() => localStorage.getItem(PANEL_KEY) === "1");
   const [backTo, setBackTo] = useState<string | null>(null);
+  const lastCfi = useRef<string | null>(null);
+  const [notePopup, setNotePopup] = useState<{ note: NoteContent; rect: ReturnType<typeof elementRectInWindow>; href: string } | null>(null);
   // The highlight the Related list is for: the last one made or clicked.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const newHighlight = useRef(false);
@@ -295,6 +300,9 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
     [showPanel],
   );
 
+  const searchWebRef = useRef(searchWeb);
+  searchWebRef.current = searchWeb;
+
   const pendingAsk = useRef<string | null>(null);
   const askAbout = useCallback(
     (text: string) => {
@@ -435,6 +443,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
           // Also when the key comes from the book page (focus is often there).
           setTocOpen(false);
           setReadingOpen(false);
+          setNotePopup(null);
           return;
         default:
           return;
@@ -502,11 +511,39 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
         if (h && rect) setCard({ id: h.id, rect });
       });
 
+      // Links in the book: a footnote shows in a popup; other links jump, with
+      // "Back to where I was"; web links open in the panel (desktop) or a new tab.
+      view.addEventListener("link", (e) => {
+        const { a, href } = (e as CustomEvent<{ a: Element; href: string }>).detail;
+        e.preventDefault();
+        const v = viewRef.current;
+        if (!v) return;
+        void (async () => {
+          const note = await readNote(v.book, a, href).catch(() => null);
+          if (note) {
+            setNotePopup({ note, rect: elementRectInWindow(a), href });
+            return;
+          }
+          setBackTo(v.lastLocation?.cfi ?? null);
+          await v.goTo(href);
+        })();
+      });
+      view.addEventListener("external-link", (e) => {
+        e.preventDefault();
+        const { href_ } = (e as CustomEvent<{ href_: string }>).detail;
+        if (!/^https?:/i.test(href_)) return;
+        if (isDesktop) searchWebRef.current(href_);
+        else window.open(href_, "_blank", "noopener,noreferrer");
+      });
+
       view.addEventListener("relocate", (e) => {
         const detail = (e as CustomEvent<RelocateDetail>).detail;
         setLocation(detail);
         setSelection(null);
         setCard(null);
+        // Clicking in the page can report the same place again: only a real move closes the footnote.
+        if (detail.cfi !== lastCfi.current) setNotePopup(null);
+        lastCfi.current = detail.cfi;
         if (detail.cfi && Number.isFinite(detail.fraction)) {
           pendingSave.current = { progress: Math.round(detail.fraction * 10000) / 10000, position: detail.cfi };
           clearTimeout(saveTimer.current);
@@ -517,6 +554,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
       view.addEventListener("load", (e) => {
         const { doc: sectionDoc, index } = (e as CustomEvent<{ doc: globalThis.Document; index: number }>).detail;
         sectionDoc.addEventListener("keydown", onKey);
+        sectionDoc.addEventListener("pointerdown", () => setNotePopup(null));
         const readSelection = (plain = false) => {
           const sel = sectionDoc.getSelection();
           const text = sel?.toString().trim() ?? "";
@@ -841,6 +879,20 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument }:
             queue(() => vault.saveDiscussion(notePath, question, answer)).then(() => void search.indexer.noteChanged(notePath))
           }
           related={focused ? { highlight: focused, onLink: (target, present) => linkHighlight(focused.id, target, present) } : null}
+        />
+      )}
+      {notePopup && (
+        <NotePopup
+          note={notePopup.note}
+          rect={notePopup.rect}
+          onClose={() => setNotePopup(null)}
+          onGo={() => {
+            const view = viewRef.current;
+            setNotePopup(null);
+            if (!view) return;
+            setBackTo(view.lastLocation?.cfi ?? null);
+            void view.goTo(notePopup.href);
+          }}
         />
       )}
       {backTo && (

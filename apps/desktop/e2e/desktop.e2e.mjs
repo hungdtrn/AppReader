@@ -713,7 +713,68 @@ describe("desktop app", { timeout: 300000 }, () => {
     await backToLibrary();
   });
 
-  step("D32 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
+  // ── Footnotes and links in the book ───────────────────────────────────
+
+  /** Clicks an element (CSS selector) inside the book page with the real mouse. */
+  async function clickElement(selector) {
+    const box = await b.execute((sel) => {
+      const docs = document.querySelector("foliate-view").renderer.getContents().map((c) => c.doc);
+      const el = docs.map((d) => d?.querySelector(sel)).find(Boolean);
+      const r = el.getBoundingClientRect();
+      const f = el.ownerDocument.defaultView.frameElement.getBoundingClientRect();
+      const scale = f.width / el.ownerDocument.defaultView.innerWidth || 1;
+      return { x: f.left + (r.left + r.width / 2) * scale, y: f.top + (r.top + r.height / 2) * scale };
+    }, selector);
+    await b.performActions([
+      {
+        type: "pointer",
+        id: "mouse",
+        parameters: { pointerType: "mouse" },
+        actions: [
+          { type: "pointerMove", x: Math.round(box.x), y: Math.round(box.y), origin: "viewport" },
+          { type: "pointerDown", button: 0 },
+          { type: "pointerUp", button: 0 },
+        ],
+      },
+    ]);
+    await b.releaseActions();
+  }
+
+  step("D32 a footnote shows in a popup by its link; Go to note jumps there, and Back returns", async () => {
+    await addBooks(["notes-book.epub"]);
+    await waitFor(async () => (await texts(".meta .title")).includes("Notes and Links"), { message: "notes book added", timeout: 20000 });
+    await openBook("Notes and Links");
+    await clickElement("#ref2");
+    await waitFor(async () => (await texts(".note-popup .note-popup-text"))[0] === "Footnote two: valleys guide roads.", { message: "footnote popup" });
+    assert.equal(await text(".note-popup .kind"), "Footnote");
+    await h.screenshot(join(SHOTS, "footnote-popup.png"));
+    await b.keys("Escape");
+    await waitFor(async () => (await texts(".note-popup")).length === 0, { message: "popup closed" });
+    await clickElement("#ref1");
+    await waitFor(async () => (await texts(".note-popup .kind"))[0] === "Endnote", { message: "endnote popup" });
+    await (await b.$(".note-popup").$("button=Go to note")).click();
+    await (await b.$(".back-chip")).waitForExist({ timeout: 10000 });
+    await (await b.$(".back-chip")).click();
+    await waitFor(async () => /Chapter 1: Notes/.test(await text(".reader-title")), { message: "back in chapter 1" });
+  });
+
+  step("D33 a link to another chapter jumps there, and Back returns", async () => {
+    await clickElement("#to-ch2");
+    await waitFor(async () => /Chapter 2: Far/.test(await text(".reader-title")), { message: "jumped to chapter 2" });
+    await (await b.$(".back-chip")).click();
+    await waitFor(async () => /Chapter 1: Notes/.test(await text(".reader-title")), { message: "back" });
+  });
+
+  step("D34 a web link in the book opens in the panel's browser view, not the system browser", async () => {
+    await clickElement("#web");
+    await waitFor(async () => (await webState())?.visible && (await webState()).url.startsWith("https://example.org/maps"), { message: "web link in the panel" });
+    await viewOverArea();
+    assert.match(await text(".reader-title"), /Chapter 1: Notes/, "the book stays open");
+    await b.keys(["Control", "\\"]);
+    await backToLibrary();
+  });
+
+  step("D35 switches to an existing Obsidian vault and leaves Obsidian's files alone", async () => {
     const obsidian = mkdtempSync(join(tmpdir(), "obsidian-vault-"));
     mkdirSync(join(obsidian, ".obsidian"));
     writeFileSync(join(obsidian, ".obsidian", "app.json"), '{"theme":"obsidian"}\n');

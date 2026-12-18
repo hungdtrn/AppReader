@@ -259,9 +259,15 @@ The **Aa** button in the reader opens one popover (A− / A+ stay in the toolbar
 - **Page:** margins, page width, one column or two on wide windows, and **Pages or Scroll**.
 - Stored per device (`appreader.reading` in local storage), the same for every book, not in the vault. "Reset to defaults" undoes everything.
 
+## After v1: footnotes and links (done)
+
+- **Footnote and endnote links** (`epub:type="noteref"`, `role="doc-noteref"`, or a superscript link to a short block) show the note's text in a popup by the link. **Go to note** jumps there with "Back to where I was". Only the note's plain text is shown; nothing from the book runs.
+- **Other links in the book** jump there, with "Back to where I was".
+- **Web links** open in the panel's built-in web view on desktop, and in a new tab in the web version.
+
 ## Next (planned)
 
-**Reading comfort** (order to be chosen): word lookup and translation in place, footnote and link popups, focus mode and time left in chapter, typing straight into a highlight's note.
+**Reading comfort:** word lookup and translation in place, focus mode and time left in chapter, typing straight into a highlight's note.
 
 ## Prior art
 
