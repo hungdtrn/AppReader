@@ -104,6 +104,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Free disk space (the build and the emulator need ~20 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules/@angular
+          df -h /
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -135,11 +139,14 @@ jobs:
       - name: Build the APK (debug, emulator architecture)
         working-directory: apps/desktop
         run: pnpm tauri android build --debug --apk --target x86_64
-      - name: Find the APK
+      - name: Keep the APK, drop the build folders
         run: |
           apk=$(find apps/desktop/src-tauri/gen/android -name "*.apk" -path "*debug*" | head -1)
           test -n "$apk" && ls -la "$apk"
-          echo "APK=$PWD/$apk" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/apk" && cp "$apk" "$RUNNER_TEMP/apk/appreader-debug.apk"
+          echo "APK=$RUNNER_TEMP/apk/appreader-debug.apk" >> "$GITHUB_ENV"
+          rm -rf apps/desktop/src-tauri/target apps/desktop/src-tauri/gen/android/app/build ~/.gradle/caches
+          df -h /
       - run: pnpm --filter @appreader/server build
       - name: Enable KVM
         run: |

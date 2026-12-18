@@ -61,6 +61,29 @@ Connecting a device that already has books and notes to a server that has
 others merges them: nothing is deleted, files with the same name and
 different content are kept as both versions ("conflict" copies).
 
+### On an Android phone
+
+1. On the phone, open the release page on GitHub (signed in) and download
+   `AppReader_<version>_android.apk` from **Assets**.
+2. Open it. Android asks to allow installing apps from your browser or files
+   app the first time: allow it, then **Install**.
+3. Open AppReader. A phone has no vault folder to pick: the app keeps its
+   vault in its own storage, and sync is how books and notes get there.
+4. Tap **Sync** and connect as above. The first sync downloads your whole
+   library.
+
+Notes:
+- **Plain http works on your home network** (`http://192.168.1.10:8080`).
+  Away from home, use Tailscale or HTTPS (section 3).
+- **Updating:** install the newer APK over the old one. If Android says the
+  app "conflicts with an existing package", the builds were signed with
+  different keys: uninstall AppReader first (your books come back from the
+  server on the next sync). Setting the repository secrets
+  `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` makes every build
+  use the same key, so updates install over each other.
+- **Search internet** on the phone shows your SearXNG search in the panel
+  (the desktop app's built-in browser view isn't available on phones).
+
 ## 3. Reach it from everywhere
 
 On your home network, `http://<the server's address>:8080` is enough. To sync

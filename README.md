@@ -19,7 +19,7 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 - **Search internet:** the **Search internet** button (or **Web** / `W` on selected text) shows a real search page in the side panel, beside the book, with no AI. The desktop app can show Google, DuckDuckGo, Bing, SearXNG or any search address (⚙ in the panel). The web version can only show your own SearXNG inside the panel (`docs/searxng.md`); other engines open in a new tab. Web pages there can't reach your files or the app.
 - **Ask AI with web:** the AI searches the web and answers in the conversation (Claude only; each search adds about a cent to your API bill). Pages it used are numbered after your book's passages; click one to see the quoted text and its address. Save to note keeps them as Markdown links.
 
-- **Sync (v2):** keep the vault the same on all your devices through a small sync server you run yourself (Docker; [setup](docs/SYNC-SETUP.md)). Click **Sync** in the library, enter the server's address and admin key. Only changes travel; notes edited on two devices are merged line by line, and anything that can't be merged is kept as a conflict copy; large deletions pause and ask. How it works: [docs/SYNC.md](docs/SYNC.md).
+- **Sync and phone (v2):** keep the vault the same on all your devices, including an Android phone, through a small sync server you run yourself (Docker; [setup](docs/SYNC-SETUP.md)). Click **Sync** in the library, enter the server's address and admin key. Only changes travel; notes edited on two devices are merged line by line, and anything that can't be merged is kept as a conflict copy; large deletions pause and ask. How it works: [docs/SYNC.md](docs/SYNC.md).
 
 Reader keys: ← → turn pages, Space/Page Down next, Page Up previous, F focus mode. With text selected: H highlight, 1–4 colour, A ask, S search, W search the web, L look up, Esc cancel; then type to write the highlight's note. Ctrl+K search or ask, Ctrl+\\ show or hide the side panel.
 
@@ -40,7 +40,7 @@ The desktop tests need Xvfb, webkit2gtk-driver, xdotool and `cargo install tauri
 packages/core/   platform-independent logic: vault, Markdown + frontmatter, paths
 apps/web/        the UI (React + Vite); runs in the browser and inside the desktop app
 apps/web/public/foliate-js/   vendored e-book renderer (MIT), see VENDORED.md
-apps/desktop/    Tauri desktop shell (Windows, macOS, Linux)
+apps/desktop/    Tauri shell: desktop (Windows, macOS, Linux) and Android
 apps/server/     sync server (Node, plain vault folder + SQLite), see docs/SYNC.md
 deploy/          Docker Compose for the sync server (+ optional SearXNG), see docs/SYNC-SETUP.md
 docs/            design notes
@@ -80,5 +80,6 @@ pnpm test && pnpm typecheck
 ## Builds
 
 - **Every push:** GitHub Actions runs type checks, tests and the web build (`.github/workflows/ci.yml`).
-- **Desktop installers:** push a version tag (for example `git tag v0.1.0 && git push --tags`), or run **Release desktop apps** from the Actions tab. Installers for Windows, macOS and Linux are attached to a draft GitHub release.
+- **Installers:** push a version tag (for example `git tag v0.1.0 && git push --tags`), or run **Release apps** from the Actions tab. Installers for Windows, macOS and Linux, and an Android APK, are attached to the GitHub release (a draft for tags, a pre-release otherwise). The sync server's Docker image goes to ghcr.io.
+- **Android:** CI builds a debug APK and runs it in an Android emulator (`apps/web/e2e-android`): library, adding a book, reading, highlighting and syncing with a real server. Installing on a phone: [docs/SYNC-SETUP.md](docs/SYNC-SETUP.md#on-an-android-phone).
 - The installers are not code-signed yet. On Windows, click *More info → Run anyway*; on macOS, right-click the app and choose *Open* the first time.

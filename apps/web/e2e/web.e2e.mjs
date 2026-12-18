@@ -1459,20 +1459,45 @@ describe("web app", { timeout: 420000 }, () => {
   step("W60 a note changed in the same place on both devices: both versions are kept and listed", async () => {
     await opfsWrite(page, "notes/From the server.md", "Version from device 1.\n");
     await opfsWrite(page2, "notes/From the server.md", "Version from device 2.\n");
-    let dialog = await syncNow(page);
+    await syncNow(page);
     await page.keyboard.press("Escape");
-    dialog = await syncNow(page2);
-    await dialog.locator(".sync-conflicts li").first().waitFor();
-    assert.deepEqual(await dialog.locator(".sync-conflicts li").allTextContents(), [await dialog.locator(".sync-conflicts li").first().textContent()]);
-    const copy = await dialog.locator(".sync-conflicts li").first().textContent();
-    assert.match(copy, /^notes\/From the server \(conflict \d{4}-\d\d-\d\d \d{4}\)\.md$/);
-    assert.equal(await chip(page2).getAttribute("data-sync-state"), "warn");
-    await dialog.getByRole("button", { name: "Clear this list" }).click();
+    await syncNow(page2);
     await page2.keyboard.press("Escape");
+    // Sync also runs by itself, so either device may reach the server first.
+    // The one that arrives second keeps its version as a conflict copy and
+    // lists it; the other lists nothing.
+    const listed = async (p) => {
+      await chip(p).click();
+      const d = p.getByRole("dialog", { name: "Sync" });
+      await d.waitFor();
+      return { d, items: await d.locator(".sync-conflicts li").allTextContents() };
+    };
+    let found;
+    await eventually("one device lists the conflict copy", async () => {
+      for (const [p, mine] of [[page, "Version from device 1.\n"], [page2, "Version from device 2.\n"]]) {
+        const { d, items } = await listed(p);
+        if (items.length) {
+          found = { p, d, items, mine };
+          return;
+        }
+        await p.keyboard.press("Escape");
+        await d.waitFor({ state: "detached" });
+      }
+      throw new Error("no device lists a conflict copy yet");
+    });
+    const { p, d, items, mine } = found;
+    assert.equal(items.length, 1, `one copy listed: ${items}`);
+    const copy = items[0];
+    assert.match(copy, /^notes\/From the server \(conflict \d{4}-\d\d-\d\d \d{4}\)\.md$/);
+    assert.equal(await chip(p).getAttribute("data-sync-state"), "warn");
+    await d.getByRole("button", { name: "Clear this list" }).click();
+    await p.keyboard.press("Escape");
+    await d.waitFor({ state: "detached" });
+    const theirs = mine === "Version from device 1.\n" ? "Version from device 2.\n" : "Version from device 1.\n";
     await eventually("both devices keep both versions", async () => {
       const one = await opfsFiles(page);
-      assert.equal(one["notes/From the server.md"], "Version from device 1.\n");
-      assert.equal(one[copy], "Version from device 2.\n");
+      assert.equal(one["notes/From the server.md"], theirs);
+      assert.equal(one[copy], mine);
       assert.deepEqual(await opfsFiles(page2), one);
     });
   });
