@@ -2,7 +2,8 @@ const pdfjsPath = path => new URL(`vendor/pdfjs/${path}`, import.meta.url).toStr
 
 import './vendor/pdfjs/pdf.mjs'
 const pdfjsLib = globalThis.pdfjsLib
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsPath('pdf.worker.mjs')
+// AppReader patch: the worker loads polyfills first (see VENDORED.md).
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsPath('pdf.worker.compat.mjs')
 
 const fetchText = async url => await (await fetch(url)).text()
 

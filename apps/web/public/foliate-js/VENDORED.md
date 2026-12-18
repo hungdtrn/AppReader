@@ -22,3 +22,8 @@ copy a newer commit and note it here.
   books. A resize after the book closed called `onZoom` with no document, and
   `pdf.js` `render` threw "Cannot read properties of null (reading
   'documentElement')". Re-apply this when updating.
+- `pdf.js`: the worker is `vendor/pdfjs/pdf.worker.compat.mjs`, which loads
+  `/polyfills.js` before `pdf.worker.mjs`, so PDFs open in older web views
+  (Android System WebView) that lack `Promise.withResolvers`, `URL.parse` and
+  similar. The page itself loads `/polyfills.js` from `index.html` (foliate's
+  EPUB code uses `Object.groupBy`). Re-apply this when updating.

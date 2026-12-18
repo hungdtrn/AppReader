@@ -31,6 +31,15 @@ before(async () => {
     try {
       localStorage.setItem("appreader.embedder", "hash");
     } catch {}
+    // An older phone web view (Android System WebView before ~Chrome 117)
+    // doesn't have these: the app's polyfills must bring them back.
+    if (window === window.top) {
+      delete Object.groupBy;
+      delete Map.groupBy;
+      delete Promise.withResolvers;
+      delete URL.parse;
+      delete URL.canParse;
+    }
   });
   page = await ctx.newPage();
   cdp = await ctx.newCDPSession(page);
@@ -81,8 +90,11 @@ describe("phone layout", { timeout: 180000 }, () => {
   step("P1 the library fits a phone screen", async () => {
     await page.getByRole("button", { name: "Try it in browser storage" }).tap();
     await page.getByText("Your library is empty").waitFor();
-    await page.locator("input[type=file]").setInputFiles([join(FIXTURES, "maps-book.epub")]);
-    await page.getByText("Added 1 book").waitFor({ timeout: 20000 });
+    await page.locator("input[type=file]").setInputFiles([join(FIXTURES, "maps-book.epub"), join(FIXTURES, "systems.pdf")]);
+    await page.getByText("Added 2 books").waitFor({ timeout: 20000 });
+    // The real titles: reading them needs Object.groupBy (polyfilled).
+    await page.locator(".book", { hasText: "Maps and Territories" }).waitFor();
+    await page.locator(".book", { hasText: "Thinking Test PDF" }).waitFor();
     const { width } = viewport();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
     for (const name of ["Sync", "Add books"]) {
@@ -151,7 +163,23 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.locator(".sel-toolbar").waitFor({ state: "detached" });
   });
 
-  step("P5 the Sync dialog fits the screen", async () => {
+  step("P5 a PDF opens and draws its pages (pdf.js and its worker on an older web view)", async () => {
+    await page.getByRole("button", { name: "← Library" }).click();
+    await page.locator(".book", { hasText: "Thinking Test PDF" }).click();
+    await page.locator(".reader-status").waitFor({ state: "detached", timeout: 20000 });
+    const end = Date.now() + 20000;
+    for (;;) {
+      let drawn = false;
+      for (const f of page.frames()) {
+        drawn ||= await f.evaluate(() => Boolean(document.querySelector("#canvas canvas") && document.querySelector(".textLayer span"))).catch(() => false);
+      }
+      if (drawn) break;
+      if (Date.now() > end) throw new Error("the PDF page wasn't drawn (canvas and text layer)");
+      await page.waitForTimeout(250);
+    }
+  });
+
+  step("P6 the Sync dialog fits the screen", async () => {
     await page.getByRole("button", { name: "← Library" }).tap();
     await page.locator(".sync-chip").tap();
     const d = await box(".sync-dialog");
