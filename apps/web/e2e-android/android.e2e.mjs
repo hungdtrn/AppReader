@@ -154,6 +154,14 @@ const step = (name, fn) =>
           return out.join("; ");
         })
         .catch((e) => `probe failed: ${e.message}`);
+      // Android's own log: crashes of the app or its web view.
+      const logcat = (await adb(["logcat", "-d", "-t", "2000"]).catch(() => Buffer.from("")))
+        .toString()
+        .split("\n")
+        .filter((l) => /FATAL|AndroidRuntime|crash|Crash|chromium|cr_|appreader|RustStdoutStderr|Tauri|tauri|wry|DEBUG  |libc  |died|killed|lowmemory|ActivityManager: Process/.test(l))
+        .slice(-60)
+        .join("\n");
+      log(`${name} logcat:\n${logcat}`);
       log(`${name} failed. Screen text:\n${text}\nPage problems: ${JSON.stringify(problems)}\nConsole:\n${consoleLog.slice(-30).join("\n")}\nProbe: ${probe}`);
       await mkdir(SHOTS, { recursive: true });
       await device.screenshot({ path: join(SHOTS, `${name.replace(/[^\w]+/g, "-")}.png`) }).catch(() => {});
