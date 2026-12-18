@@ -5,13 +5,15 @@
   "type": "module",
   "description": "AppReader sync server: keeps a copy of your vault as a plain folder and syncs your devices.",
   "scripts": {
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs --external:node:*",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs --external:node:* --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\"",
     "start": "node dist/server.mjs",
     "test": "vitest run",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
-    "@appreader/core": "workspace:*"
+    "@appreader/core": "workspace:*",
+    "linkedom": "^0.18.15"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

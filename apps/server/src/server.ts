@@ -7,12 +7,15 @@
 //   DELETE /api/files/<path>             delete (X-Base-Rev)
 //   GET    /api/events                   a stream of "rev: N" lines when something changes
 //   GET/POST /api/devices, DELETE /api/devices/<id>   admin key only
+//   POST   /api/articles                 save a web page ({ url, html?, title?, tags? })
+//   GET    /api/articles?url=…           is this page saved?
 //
 // Device requests carry "Authorization: Bearer <device token>".
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { decodeSyncPath } from "@appreader/core/sync/paths";
+import { type ArticleOptions, ArticleService, articleErrorStatus } from "./articles";
 import { type FileRecord, type Store, SyncError } from "./store";
 
 export interface ServerOptions {
@@ -21,6 +24,8 @@ export interface ServerOptions {
   /** Keep-alive comments on /api/events. */
   heartbeatMs?: number;
   log?: (line: string) => void;
+  /** Saving web pages (read later). */
+  articles?: ArticleOptions;
 }
 
 const CORS: Record<string, string> = {
@@ -58,12 +63,15 @@ function intHeader(req: IncomingMessage, name: string): number {
   return n;
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  let body = "";
-  for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 64 * 1024) throw new SyncError(413, "too_large", "Request too large.");
+async function readJson(req: IncomingMessage, max = 64 * 1024): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > max) throw new SyncError(413, "too_large", "Request too large.");
+    chunks.push(chunk);
   }
+  const body = Buffer.concat(chunks).toString("utf8");
   try {
     return body ? (JSON.parse(body) as Record<string, unknown>) : {};
   } catch {
@@ -74,6 +82,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 export function createSyncServer(store: Store, opts: ServerOptions = {}): Server & { stopBackground: () => void } {
   const log = opts.log ?? (() => {});
   const streams = new Set<ServerResponse>();
+  const articles = new ArticleService(store, opts.articles);
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -132,6 +141,35 @@ export function createSyncServer(store: Store, opts: ServerOptions = {}): Server
         streams.delete(res);
       });
       return;
+    }
+
+    if (path === "/api/articles") {
+      try {
+        if (req.method === "GET") {
+          const found = await articles.find(url.searchParams.get("url") ?? "");
+          return send(res, 200, found ? { saved: true, id: found.id, title: found.title, notePath: found.notePath, source: found.source } : { saved: false });
+        }
+        if (req.method === "POST") {
+          const length = Number(req.headers["content-length"] ?? NaN);
+          if (Number.isFinite(length) && length > articles.maxPageBytes) throw new SyncError(413, "too_large", "That page is too large to save.");
+          const body = await readJson(req, articles.maxPageBytes);
+          if (typeof body.url !== "string") return send(res, 400, { error: "bad_url", message: "Send the page's url." });
+          const saved = await articles.save({
+            url: body.url,
+            html: typeof body.html === "string" && body.html ? body.html : undefined,
+            title: typeof body.title === "string" ? body.title : undefined,
+            tags: Array.isArray(body.tags) ? (body.tags as string[]) : undefined,
+          });
+          if (!saved.duplicate) log(`article saved by ${device.name}: ${saved.source}`);
+          return send(res, saved.duplicate ? 200 : 201, { id: saved.id, title: saved.title, source: saved.source, notePath: saved.notePath, duplicate: saved.duplicate });
+        }
+      } catch (e) {
+        const err = articleErrorStatus(e);
+        if (!err) throw e;
+        if (!req.complete) req.resume();
+        return send(res, err.status, { error: err.code, message: err.message });
+      }
+      return send(res, 405, { error: "method_not_allowed" });
     }
 
     if (path.startsWith("/api/files/")) {

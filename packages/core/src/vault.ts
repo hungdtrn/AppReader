@@ -1,12 +1,13 @@
 import { parseMarkdown, stringifyMarkdown, updateFrontmatter } from "./frontmatter";
 import type { VaultFS } from "./fs";
 import { appendDiscussion } from "./ask";
+import { type Article, type SaveArticleOptions, type SavedArticle, cleanTags, findSavedArticle, saveArticle } from "./article";
 import { type Highlight, type HighlightPatch, HighlightStore, type NewHighlight } from "./highlights";
 import { newId } from "./ids";
 import { extname, joinPath, safeFileName, stripExtension } from "./paths";
 
 /** Book formats the reader will open (via foliate-js / pdf.js). */
-export const DOCUMENT_FORMATS = ["epub", "pdf", "mobi", "azw3", "fb2", "cbz"] as const;
+export const DOCUMENT_FORMATS = ["epub", "pdf", "mobi", "azw3", "fb2", "cbz", "html"] as const;
 export type DocumentFormat = (typeof DOCUMENT_FORMATS)[number];
 
 export function isDocumentFormat(ext: string): ext is DocumentFormat {
@@ -38,6 +39,19 @@ export interface Document {
   added: string;
   /** Vault-relative path of the book note. */
   notePath: string;
+  // Web articles (read later) also have:
+  /** The page's address. */
+  url?: string;
+  /** Site name, e.g. "The Verge". */
+  site?: string;
+  excerpt?: string;
+  /** Minutes to read. */
+  minutes?: number;
+  /** "unread" (in Read later) or "archived" (read, kept). Books have none. */
+  status?: "unread" | "archived";
+  tags?: string[];
+  /** ISO time the article was saved. */
+  saved?: string;
 }
 
 interface BookNoteData {
@@ -50,10 +64,17 @@ interface BookNoteData {
   progress?: unknown;
   position?: unknown;
   added?: unknown;
+  url?: unknown;
+  site?: unknown;
+  excerpt?: unknown;
+  minutes?: unknown;
+  status?: unknown;
+  tags?: unknown;
+  saved?: unknown;
 }
 
 /** Book note fields the app may change. */
-export type DocumentPatch = Partial<Pick<Document, "title" | "author" | "progress" | "position">>;
+export type DocumentPatch = Partial<Pick<Document, "title" | "author" | "progress" | "position" | "status" | "tags">>;
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -237,6 +258,21 @@ export class Vault {
     return this.highlightStore.remove(h, doc.notePath);
   }
 
+  /** Saves a web article (documents/<title>.html and its book note); a page saved before isn't saved twice. */
+  async saveArticle(article: Article, opts?: SaveArticleOptions): Promise<{ doc: Document; duplicate: boolean }> {
+    const saved: SavedArticle = await saveArticle(this.fs, article, opts);
+    const doc = toDocument(parseMarkdown<BookNoteData>(await this.fs.readText(saved.notePath)).data, saved.notePath);
+    if (!doc) throw new Error(`Couldn't read ${saved.notePath}`);
+    return { doc, duplicate: saved.duplicate };
+  }
+
+  /** The saved copy of a web page, if any. */
+  async findArticle(url: string): Promise<Document | null> {
+    const found = await findSavedArticle(this.fs, url);
+    if (!found) return null;
+    return toDocument(parseMarkdown<BookNoteData>(await this.fs.readText(found.notePath)).data, found.notePath);
+  }
+
   /** Copies a book file into documents/ and creates its book note. */
   async importDocument(fileName: string, data: Uint8Array): Promise<Document> {
     const format = extname(fileName);
@@ -297,5 +333,12 @@ function toDocument(data: BookNoteData, notePath: string): Document | null {
     position: typeof data.position === "string" && data.position ? data.position : undefined,
     added: typeof data.added === "string" ? data.added : String(data.added ?? ""),
     notePath,
+    url: typeof data.url === "string" && data.url ? data.url : undefined,
+    site: typeof data.site === "string" && data.site ? data.site : undefined,
+    excerpt: typeof data.excerpt === "string" && data.excerpt ? data.excerpt : undefined,
+    minutes: typeof data.minutes === "number" && data.minutes > 0 ? data.minutes : undefined,
+    status: data.status === "unread" || data.status === "archived" ? data.status : undefined,
+    tags: Array.isArray(data.tags) ? cleanTags(data.tags) : undefined,
+    saved: typeof data.saved === "string" ? data.saved : data.saved instanceof Date ? data.saved.toISOString() : undefined,
   };
 }

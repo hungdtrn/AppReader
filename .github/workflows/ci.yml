@@ -24,6 +24,8 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm --filter @appreader/server build
+      # The built single-file server starts and saves a page (bundling problems).
+      - run: pnpm --filter @appreader/server smoke
 
   # The web version in Chromium (browser-storage vault).
   web-e2e:

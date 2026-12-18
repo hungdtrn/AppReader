@@ -257,6 +257,47 @@ export class Store {
     }
   }
 
+  /**
+   * Writes a file made on the server itself (a page saved from the browser
+   * extension). It gets a new revision like an upload; a device that edited
+   * the same file meanwhile finds out on its next upload and merges (E1).
+   */
+  writeLocal(raw: string, data: Uint8Array): Promise<FileRecord> {
+    const path = this.checkPath(raw);
+    if (data.length > this.maxFileBytes) throw new SyncError(413, "too_large", `Files over ${Math.round(this.maxFileBytes / 1024 / 1024)} MB aren't synced.`);
+    return this.exclusive(async () => {
+      const twin = this.caseTwin(path);
+      if (twin) throw new SyncError(409, "case_conflict", `“${twin.path}” already exists: names that differ only in case clash on Windows and macOS.`, twin);
+      const hash = createHash("sha256").update(data).digest("hex");
+      const current = this.row(path);
+      if (current && !current.deleted && current.hash === hash) return toRecord(current);
+      const tmp = join(this.tmpDir, `${randomBytes(12).toString("hex")}.local`);
+      try {
+        await fsp.writeFile(tmp, data, { flag: "wx" });
+        const fh = await fsp.open(tmp, "r+");
+        try {
+          await fh.sync();
+        } finally {
+          await fh.close();
+        }
+        const dest = this.abs(path);
+        await fsp.mkdir(dirname(dest), { recursive: true });
+        await fsp.rename(tmp, dest);
+        const st = await fsp.stat(dest);
+        return this.commit(path, { hash, size: data.length, mtime: Math.floor(st.mtimeMs), deleted: false });
+      } finally {
+        await fsp.rm(tmp, { force: true });
+      }
+    });
+  }
+
+  /** Deletes a file made on the server itself (undoing a half-saved page). */
+  async removeLocal(raw: string): Promise<void> {
+    const path = this.checkPath(raw);
+    const current = this.record(path);
+    if (current && !current.deleted) await this.delete(path, current.rev);
+  }
+
   /** Streams a body to `tmp`, hashing it and enforcing the size limit (E23). */
   private async receive(body: Readable, tmp: string): Promise<{ hash: string; size: number }> {
     const sha = createHash("sha256");
