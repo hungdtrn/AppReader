@@ -67,6 +67,7 @@ async function launch() {
     try {
       await shell(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
       const pid = await waitFor("the app to start", async () => (await shell(`pidof ${PKG}`)).trim());
+      appPid = pid;
       log(`app running, pid ${pid} (attempt ${attempt})`);
       const webview = await within("the app's web view", 120_000, androidDevice.webView({ pkg: PKG }));
       // The web view can be attached before its page exists: ask until it does.
@@ -86,6 +87,21 @@ async function launch() {
     if (m.type() === "error" && !/favicon|ERR_FILE_NOT_FOUND/.test(m.text())) problems.push(`console: ${m.text()}`);
   });
   await page.waitForLoadState();
+}
+
+let appPid = "";
+
+/**
+ * Did Android itself close the app because a system process it depends on
+ * died (it happens on a freshly booted emulator when Google Play services
+ * restarts)? That is not an app failure. A crash of the app itself is.
+ */
+async function killedBySystem() {
+  if ((await shell(`pidof ${PKG}`).catch(() => "")).trim()) return "";
+  const lines = (await adb(["logcat", "-d", "-t", "3000"]).catch(() => Buffer.from(""))).toString().split("\n");
+  const kill = lines.find((l) => l.includes(`Killing ${appPid}:${PKG}`) && /depends on provider .* in dying proc/.test(l));
+  const crash = lines.find((l) => /FATAL EXCEPTION|Fatal signal/.test(l) && l.includes(` ${appPid} `));
+  return kill && !crash ? kill.replace(/^.*ActivityManager: /, "") : "";
 }
 
 async function stop() {
@@ -139,7 +155,16 @@ const bookFrame = () => page.frames().find((f) => f !== page.mainFrame() && f.ur
 const step = (name, fn) =>
   test(name, async () => {
     try {
-      await fn();
+      try {
+        await fn();
+      } catch (e) {
+        const why = await killedBySystem();
+        if (!why) throw e;
+        // Once per test: reopen the app and run the test again.
+        log(`${name}: Android closed the app (${why}); reopening it and running the test again`);
+        await launch();
+        await fn();
+      }
     } catch (e) {
       const text = await page?.locator("body").innerText({ timeout: 3000 }).catch(() => "(no page)");
       // Can the reader library load at all? (Module files and their types.)
