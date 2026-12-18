@@ -239,6 +239,7 @@ describe("desktop app", { timeout: 300000 }, () => {
     const note = readNote(noteWithTitle("Maps and Territories"));
     assert.match(note, /\nposition: epubcfi\(/);
     assert.match(note, /\nprogress: (0\.\d+|1)\n/);
+    assert.match(note, /\nread_at: "?\d{4}-\d\d-\d\dT/, "the time you last read is saved, for sync");
   });
 
   step("D8 opens a PDF, one page centred, and turns pages", async () => {

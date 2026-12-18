@@ -167,7 +167,9 @@ export class Vault {
   }
 
   private async writeDocumentPatch(doc: Document, patch: DocumentPatch): Promise<Document> {
-    let text = updateFrontmatter(await this.fs.readText(doc.notePath), patch);
+    // When you last read, so sync can tell which device's position is newer.
+    const fields = patch.position !== undefined || patch.progress !== undefined ? { ...patch, read_at: new Date().toISOString() } : patch;
+    let text = updateFrontmatter(await this.fs.readText(doc.notePath), fields);
     // The note's heading was written from the old title: keep it in step,
     // unless you've changed it yourself.
     if (patch.title && patch.title !== doc.title) {

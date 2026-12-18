@@ -19,12 +19,15 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 - **Search internet:** the **Search internet** button (or **Web** / `W` on selected text) shows a real search page in the side panel, beside the book, with no AI. The desktop app can show Google, DuckDuckGo, Bing, SearXNG or any search address (⚙ in the panel). The web version can only show your own SearXNG inside the panel (`docs/searxng.md`); other engines open in a new tab. Web pages there can't reach your files or the app.
 - **Ask AI with web:** the AI searches the web and answers in the conversation (Claude only; each search adds about a cent to your API bill). Pages it used are numbered after your book's passages; click one to see the quoted text and its address. Save to note keeps them as Markdown links.
 
+- **v2, sync (in progress):** a small sync server you run yourself (`apps/server`) and the sync engine every device uses (`packages/core/src/sync`): only changes travel, notes edited on two devices are merged line by line, and anything that can't be merged is kept as a conflict copy. See [docs/SYNC.md](docs/SYNC.md). The settings screen in the app, the Docker image and the phone app come next.
+
 Reader keys: ← → turn pages, Space/Page Down next, Page Up previous, F focus mode. With text selected: H highlight, 1–4 colour, A ask, S search, W search the web, L look up, Esc cancel; then type to write the highlight's note. Ctrl+K search or ask, Ctrl+\\ show or hide the side panel.
 
 ## Tests
 
 ```bash
-pnpm test                                   # unit tests (packages/core)
+pnpm test                                   # unit tests (packages/core) and sync server + multi-device sync tests (apps/server)
+SYNC_STRESS=200 pnpm --filter @appreader/server test   # plus 400 extra random race runs
 pnpm --filter @appreader/web build && pnpm --filter @appreader/web e2e        # web app in Chromium
 pnpm --filter @appreader/desktop tauri build --debug --no-bundle && pnpm --filter @appreader/desktop e2e   # real desktop app (Linux)
 ```
@@ -38,6 +41,7 @@ packages/core/   platform-independent logic: vault, Markdown + frontmatter, path
 apps/web/        the UI (React + Vite); runs in the browser and inside the desktop app
 apps/web/public/foliate-js/   vendored e-book renderer (MIT), see VENDORED.md
 apps/desktop/    Tauri desktop shell (Windows, macOS, Linux)
+apps/server/     sync server (Node, plain vault folder + SQLite), see docs/SYNC.md
 docs/            design notes
 ```
 

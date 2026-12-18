@@ -279,7 +279,21 @@ The **Aa** button in the reader opens one popover (A− / A+ stay in the toolbar
 
 ## Next (planned)
 
-v1 is complete. Ideas for v2: the Obsidian-like notes workspace (notes view, editor, backlinks, graph), sync between devices and a phone app, and a "Today" review of highlights.
+v1 is complete.
+
+## v2: sync and phone
+
+Decided: AppReader runs its own small sync server (not WebDAV, not a hosted
+service), and the server keeps the vault as a plain folder (not CouchDB).
+Design, protocol and every edge case: [SYNC.md](SYNC.md).
+
+1. **Sync server and sync engine** (done): `apps/server`, `packages/core/src/sync`, tested with several simulated devices against the real server, including randomised races.
+2. **Sync in the desktop and web apps:** settings screen (server address, device key), status, paused-deletion confirmation, conflict list; end-to-end tests with two apps and a real server.
+3. **Docker image and setup guide,** optionally with SearXNG in the same compose file.
+4. **Android app** (Tauri mobile): phone layout (bottom sheet, long-press toolbar, swipe), APK from GitHub Actions, emulator tests.
+5. **iPhone** (optional; needs an Apple developer account).
+
+Moved to v3: the Obsidian-like notes workspace (notes view, editor, backlinks, graph), the "Today" review, web articles.
 
 ## Prior art
 
