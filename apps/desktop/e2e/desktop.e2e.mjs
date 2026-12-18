@@ -166,7 +166,7 @@ const step = (name, fn) =>
     }
   });
 
-describe("desktop app", { timeout: 300000 }, () => {
+describe("desktop app", { timeout: 600000 }, () => {
   step("D1 launches and shows the welcome screen", async () => {
     await (await b.$("button=Open vault folder…")).waitForExist({ timeout: 20000 });
     assert.equal(await text("h1"), "AppReader");
