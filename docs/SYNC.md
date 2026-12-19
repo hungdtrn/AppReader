@@ -118,6 +118,7 @@ line typed must still exist) and `packages/core/src/sync/merge.test.ts`.
 | E21 | A file changes on the server between the change list and the download | The download carries its own revision and hash; the newer one is used |
 | E22 | The device's saved sync state is lost | Like E14: compare by content |
 | E23 | Very large files | Streamed, with a size limit (default 512 MB) |
+| E24 | A connection dies without anyone noticing (Wi-Fi dropped, the phone slept, a router forgot it) | Every request has a time limit: 30 s plus time for its data at no less than 32 KB/s. The change stream is closed after 70 s with nothing, not even a keep-alive. The run ends as "offline" and the next one starts fresh (tested in `apps/server/src/timeouts.test.ts`) |
 
 ## Device state
 

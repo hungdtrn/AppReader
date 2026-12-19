@@ -52,15 +52,64 @@ export interface SyncClientOptions {
   /** This device's key from the server. */
   token: string;
   fetch?: typeof fetch;
+  /**
+   * Time limits, so a connection that died without anyone noticing (Wi-Fi
+   * dropped, the phone slept, a router forgot it) fails instead of leaving
+   * sync stuck forever. Tests shorten them.
+   */
+  timeouts?: Partial<SyncTimeouts>;
 }
+
+export interface SyncTimeouts {
+  /** Every request, before any data counts. */
+  baseMs: number;
+  /** The slowest transfer speed allowed for uploads and downloads, in bytes a second. */
+  minBytesPerSecond: number;
+  /** The change stream: how long with nothing at all (the server says "keep-alive" every 25 s). */
+  streamIdleMs: number;
+}
+
+const DEFAULT_TIMEOUTS: SyncTimeouts = { baseMs: 30_000, minBytesPerSecond: 32 * 1024, streamIdleMs: 70_000 };
 
 export class SyncClient {
   private readonly base: string;
   private readonly doFetch: typeof fetch;
+  private readonly limits: SyncTimeouts;
 
   constructor(private readonly opts: SyncClientOptions) {
     this.base = opts.url.replace(/\/+$/, "");
     this.doFetch = opts.fetch ?? ((...a) => fetch(...a));
+    this.limits = { ...DEFAULT_TIMEOUTS, ...opts.timeouts };
+  }
+
+  /** The time limit for a request moving `bytes` of data. */
+  private limitFor(bytes = 0): number {
+    return this.limits.baseMs + Math.ceil((bytes / this.limits.minBytesPerSecond) * 1000);
+  }
+
+  /**
+   * Sends a request and hands the answer to `use`. The whole exchange,
+   * reading the answer included, must finish within `limitMs`, or it's
+   * cancelled and fails as "offline".
+   */
+  private async call<T>(path: string, init: RequestInit, limitMs: number, use: (res: Response) => Promise<T>): Promise<T> {
+    const deadline = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      deadline.abort();
+    }, limitMs);
+    try {
+      const res = await this.request(path, { ...init, signal: deadline.signal });
+      return await use(res);
+    } catch (e) {
+      if (timedOut) {
+        throw new SyncTransportError("offline", `The sync server at ${hostOf(this.base)} stopped answering (no reply in ${Math.round(limitMs / 1000)} s).`);
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -94,24 +143,35 @@ export class SyncClient {
   }
 
   async info(): Promise<ServerInfo> {
-    const res = await this.request("/api/info");
-    const body = await this.json<{ app?: string; serverId?: string; latest?: number }>(res);
-    if (!res.ok || body.app !== "appreader-sync" || typeof body.serverId !== "string" || typeof body.latest !== "number") {
-      throw new SyncTransportError("protocol", "That address isn't an AppReader sync server.", res.status);
-    }
-    return { serverId: body.serverId, latest: body.latest };
+    return this.call("/api/info", {}, this.limitFor(), async (res) => {
+      const body = await this.json<{ app?: string; serverId?: string; latest?: number }>(res);
+      if (!res.ok || body.app !== "appreader-sync" || typeof body.serverId !== "string" || typeof body.latest !== "number") {
+        throw new SyncTransportError("protocol", "That address isn't an AppReader sync server.", res.status);
+      }
+      return { serverId: body.serverId, latest: body.latest };
+    });
   }
 
   /** Adds a device with the server's admin key; returns this device's own key. */
-  static async addDevice(url: string, adminKey: string, name: string, doFetch: typeof fetch = (...a) => fetch(...a)): Promise<{ id: string; token: string }> {
+  static async addDevice(
+    url: string,
+    adminKey: string,
+    name: string,
+    doFetch: typeof fetch = (...a) => fetch(...a),
+    limitMs = DEFAULT_TIMEOUTS.baseMs,
+  ): Promise<{ id: string; token: string }> {
     let res: Response;
     try {
       res = await doFetch(`${url.replace(/\/+$/, "")}/api/devices`, {
         method: "POST",
         headers: { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
+        signal: AbortSignal.timeout(limitMs),
       });
     } catch (e) {
+      if (e instanceof DOMException && e.name === "TimeoutError") {
+        throw new SyncTransportError("offline", `The sync server at ${hostOf(url)} didn't answer in ${Math.round(limitMs / 1000)} s.`);
+      }
       throw unreachable(url, e);
     }
     if (res.status === 401) throw new SyncTransportError("auth", "The server doesn't accept that admin key.", 401);
@@ -126,14 +186,55 @@ export class SyncClient {
    * (then it resolves, or rejects on an error; reconnecting is up to you).
    */
   async watch(onLatest: (latest: number) => void, signal: AbortSignal): Promise<void> {
-    const res = await this.request("/api/events", { signal });
-    if (!res.ok || !res.body) throw new SyncTransportError("protocol", "The sync server's change stream isn't available.", res.status);
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
+    // The stream is cancelled if nothing arrives for a while: the server
+    // sends keep-alives, so silence means the connection quietly died.
+    const stream = new AbortController();
+    let idle = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        idle = true;
+        stream.abort();
+      }, this.limits.streamIdleMs);
+    };
+    const onAbort = () => stream.abort();
+    signal.addEventListener("abort", onAbort);
+    if (signal.aborted) stream.abort();
+    arm();
+    let reader: ReadableStreamDefaultReader<string> | undefined;
     try {
+      const res = await this.request("/api/events", { signal: stream.signal });
+      if (!res.ok || !res.body) throw new SyncTransportError("protocol", "The sync server's change stream isn't available.", res.status);
+      reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      // Some fetch versions don't end a read when the request is cancelled.
+      const r = reader;
+      stream.signal.addEventListener("abort", () => void r.cancel().catch(() => {}));
+      await this.readEvents(r, onLatest, arm);
+      if (idle && !signal.aborted) throw new SyncTransportError("offline", "The sync server's change stream went quiet.");
+    } catch (e) {
+      if (signal.aborted) return;
+      if (idle) throw new SyncTransportError("offline", "The sync server's change stream went quiet.");
+      if (e instanceof SyncTransportError) throw e;
+      throw new SyncTransportError("offline", `Lost the sync server's change stream (${e instanceof Error ? e.message : String(e)}).`);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      try {
+        reader?.releaseLock();
+      } catch {
+        // already released
+      }
+    }
+  }
+
+  private async readEvents(reader: ReadableStreamDefaultReader<string>, onLatest: (latest: number) => void, alive: () => void): Promise<void> {
+    let buffer = "";
+    {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) return;
+        alive();
         buffer += value;
         let end: number;
         while ((end = buffer.indexOf("\n\n")) >= 0) {
@@ -150,24 +251,23 @@ export class SyncClient {
           }
         }
       }
-    } catch (e) {
-      if (signal.aborted) return;
-      throw new SyncTransportError("offline", `Lost the sync server's change stream (${e instanceof Error ? e.message : String(e)}).`);
-    } finally {
-      reader.releaseLock();
     }
   }
 
   async changes(since: number, limit = 500): Promise<ChangesPage> {
-    const res = await this.request(`/api/changes?since=${since}&limit=${limit}`);
-    const body = await this.json<ChangesPage>(res);
-    if (!res.ok || !Array.isArray(body.changes)) throw new SyncTransportError("protocol", "Bad change list from the sync server.", res.status);
-    return body;
+    return this.call(`/api/changes?since=${since}&limit=${limit}`, {}, this.limitFor(limit * 300), async (res) => {
+      const body = await this.json<ChangesPage>(res);
+      if (!res.ok || !Array.isArray(body.changes)) throw new SyncTransportError("protocol", "Bad change list from the sync server.", res.status);
+      return body;
+    });
   }
 
   /** Downloads a file; null if it's gone. The content is checked against its hash. */
-  async get(path: string): Promise<Download | null> {
-    const res = await this.request(`/api/files/${encodeSyncPath(path)}`);
+  async get(path: string, size = 0): Promise<Download | null> {
+    return this.call(`/api/files/${encodeSyncPath(path)}`, {}, this.limitFor(size), (res) => this.readDownload(res, path));
+  }
+
+  private async readDownload(res: Response, path: string): Promise<Download | null> {
     if (res.status === 404) {
       await res.body?.cancel();
       return null;
@@ -188,21 +288,22 @@ export class SyncClient {
   }
 
   async put(path: string, baseRev: number, data: Uint8Array, hash: string): Promise<WriteResult> {
-    const res = await this.request(`/api/files/${encodeSyncPath(path)}`, {
+    const init: RequestInit = {
       method: "PUT",
       headers: { "X-Base-Rev": String(baseRev), "X-Content-Hash": hash, "Content-Type": "application/octet-stream" },
       body: data as BodyInit,
-    });
-    return this.writeResult(res, path);
+    };
+    return this.call(`/api/files/${encodeSyncPath(path)}`, init, this.limitFor(data.byteLength), (res) => this.writeResult(res, path));
   }
 
   async delete(path: string, baseRev: number): Promise<WriteResult> {
-    const res = await this.request(`/api/files/${encodeSyncPath(path)}`, { method: "DELETE", headers: { "X-Base-Rev": String(baseRev) } });
-    if (res.status === 404) {
-      await res.body?.cancel();
-      return { ok: false, reason: "conflict", current: null };
-    }
-    return this.writeResult(res, path);
+    return this.call(`/api/files/${encodeSyncPath(path)}`, { method: "DELETE", headers: { "X-Base-Rev": String(baseRev) } }, this.limitFor(), async (res) => {
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return { ok: false, reason: "conflict", current: null } as WriteResult;
+      }
+      return this.writeResult(res, path);
+    });
   }
 
   private async writeResult(res: Response, path: string): Promise<WriteResult> {
@@ -217,14 +318,16 @@ export class SyncClient {
 }
 
 /** "Can't reach…" with what to check, instead of the browser's bare "Failed to fetch". */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 function unreachable(url: string, e: unknown): SyncTransportError {
-  const host = (() => {
-    try {
-      return new URL(url).host;
-    } catch {
-      return url;
-    }
-  })();
+  const host = hostOf(url);
   const why = e instanceof Error ? e.message : String(e);
   return new SyncTransportError(
     "offline",

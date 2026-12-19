@@ -381,13 +381,14 @@ describe("Android app", { timeout: 600_000 }, () => {
     // Still no server: the app says it's offline.
     await page.locator('.sync-chip[data-sync-state="warn"]').waitFor({ timeout: 60_000 });
 
-    // The server is back: syncing works again.
+    // The server is back: syncing works again. A request stuck on a dead
+    // connection gives up after its time limit (30 s), then sync retries.
     relay = await startRelay(sync.url, { port });
     await eventually(async () => {
       if ((await page.locator('.sync-chip[data-sync-state="ok"]').count()) > 0) return true;
       await page.locator(".sync-chip").click({ timeout: 5_000 }).catch(() => {});
       await dialog.getByRole("button", { name: "Sync now" }).click({ timeout: 5_000 }).catch(() => {});
       return false;
-    }, "syncing again", 60_000);
+    }, "syncing again", 120_000);
   });
 });

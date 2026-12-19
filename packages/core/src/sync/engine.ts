@@ -351,7 +351,7 @@ class Run {
         return;
       }
 
-      const down = await this.client.get(path);
+      const down = await this.client.get(path, r.size);
       if (!down) {
         // Deleted since the change list was made (E21): the next round sees it.
         this.runAgain();
