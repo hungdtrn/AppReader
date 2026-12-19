@@ -39,6 +39,8 @@ export function App() {
     if (!vault) return;
     const service = new SyncService(vault, () => setSynced((n) => n + 1));
     setSync(service);
+    // For the phone tests: what the sync service itself reports.
+    (window as unknown as { __appreaderSync?: SyncService }).__appreaderSync = service;
     return () => {
       service.dispose();
       setSync(null);

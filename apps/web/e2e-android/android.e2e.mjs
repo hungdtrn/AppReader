@@ -444,9 +444,20 @@ describe("Android app", { timeout: 600_000 }, () => {
       // "Synced", or "Synced · 1 conflict" (a conflict copy from the outage is still a finished sync).
       chipSeen = await page.evaluate(() => [...document.querySelectorAll(".sync-chip")].map((c) => `${c.dataset.syncState}: ${c.textContent.trim()}`).join(" | "));
       if (/(^|\| )(ok|warn): .*Synced/.test(chipSeen)) return true;
-      console.log(`[android] A9 sync chip: ${chipSeen}`);
+      const inside = await page.evaluate(() => {
+        const st = globalThis.__appreaderSync?.getStatus();
+        return `service ${st ? `${st.running ? "running" : "idle"}, last ${st.last?.status ?? "none"}` : "missing"}; page ${document.visibilityState}; foliate views ${document.querySelectorAll("foliate-view").length}`;
+      });
+      console.log(`[android] A9 sync chip: ${chipSeen} | ${inside}`);
       await page.locator(".sync-chip").click({ timeout: 5_000 }).catch(() => {});
       await dialog.getByRole("button", { name: "Sync now" }).click({ timeout: 5_000 }).catch(() => {});
+      // Let that sync finish before looking again, so the chip isn't caught mid-sync.
+      await page
+        .waitForFunction(() => {
+          const st = globalThis.__appreaderSync?.getStatus();
+          return st && !st.running;
+        }, null, { timeout: 40_000 })
+        .catch(() => {});
       return false;
     }, "syncing again", 120_000);
   });
