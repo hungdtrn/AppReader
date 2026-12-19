@@ -35,15 +35,18 @@ function seed(key: string): number {
   return ((h >>> 0) % 10000) / 10000;
 }
 
-/** Dot radius in pixels: 3 for a note without links, about 6 with 2, 9 with 6, 14 with 20, at most 20. */
+/** Dot radius in pixels: 4 without links, 8 with 1, 12 with 4, 23 with 20, at most 28. */
 export function dotSize(links: number, focus = false): number {
-  return Math.min(20, 3 + 2.4 * Math.sqrt(links)) + (focus ? 2 : 0);
+  return Math.min(28, 4 + 4.2 * Math.sqrt(links)) + (focus ? 2 : 0);
 }
+
+/** Labels are kept short; the full title shows when the note opens. */
+const shortLabel = (t: string) => (t.length > 28 ? `${t.slice(0, 27).trimEnd()}…` : t);
 
 export function buildGraph(notes: NoteGraph, only?: Set<string>, hideOrphans = false, focus?: string): Graph {
   const g = new Graph({ type: "undirected", multi: false, allowSelfLoops: false });
   const keep = (n: NoteInfo) => !only || only.has(n.path);
-  for (const n of notes.notes) if (keep(n)) g.addNode(n.path, { label: n.title, kind: n.kind });
+  for (const n of notes.notes) if (keep(n)) g.addNode(n.path, { label: shortLabel(n.title), kind: n.kind });
   for (const [a, b] of notes.edges()) if (g.hasNode(a) && g.hasNode(b) && a !== b && !g.hasEdge(a, b)) g.addEdge(a, b);
   if (hideOrphans) for (const n of g.nodes()) if (g.degree(n) === 0 && n !== focus) g.dropNode(n);
   g.forEachNode((n, a) => {
@@ -84,15 +87,17 @@ export function GraphView({ graph, only, hideOrphans, focus, onOpen, label, clas
     let near = new Set<string>();
     const text = cssVar("--text", "#1f2430");
     const faint = cssVar("--border", "#d9d4c7");
+    const line = cssVar("--muted", "#667085");
     let sigma: Sigma;
     try {
       sigma = new Sigma(g, el, {
         // Sizes in screen pixels, so a graph of two notes has dots as small as one of two hundred.
-        settings: { itemSizesReference: "screen", autoRescaleContent: "nodes", labelRenderedSizeThreshold: 8, renderEdgeLabels: false, stagePadding: 24, allowInvalidContainer: true },
+        settings: { itemSizesReference: "screen", autoRescaleContent: "nodes", labelRenderedSizeThreshold: 12, renderEdgeLabels: false, stagePadding: 48, allowInvalidContainer: true },
         nodeReducer: (key, data) => {
           const out: Partial<typeof data> = { labelColor: text };
-          // A small graph (a note's local graph) names every dot.
-          if (key === focus || g.order <= 20) out.labelVisibility = "visible";
+          // Named: the open note, the dot pointed at and its neighbours, and big
+          // (well-linked) dots; the rest show their names as you zoom in.
+          if (key === focus) out.labelVisibility = "visible";
           if (hovered) {
             if (key === hovered || near.has(key)) out.labelVisibility = "visible";
             else out.color = faint;
@@ -102,7 +107,7 @@ export function GraphView({ graph, only, hideOrphans, focus, onOpen, label, clas
         edgeReducer: (key, data) => {
           const [s, t] = g.extremities(key);
           if (hovered && s !== hovered && t !== hovered) return { visibility: "hidden" };
-          return { color: hovered ? text : faint, size: hovered ? 1.5 : data.size };
+          return { color: hovered ? text : line, opacity: hovered ? 0.9 : 0.35, size: hovered ? 1.5 : data.size };
         },
       });
     } catch {

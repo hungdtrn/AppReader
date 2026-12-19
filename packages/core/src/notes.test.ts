@@ -22,10 +22,10 @@ describe("notes", () => {
     );
     expect(h.kind).toBe("highlight");
     expect(h.documentId).toBe("d_1");
-    expect(h.title).toBe("2026-12-19 the map");
+    expect(h.title).toBe("the map is not the territory");
     expect(h.tags).toEqual(["maps", "epistemology", "thinking"]);
     expect(h.links).toEqual(["Models", "Ch2", "Compression"]);
-    expect(h.excerpt).toBe("the map is not the territory");
+    expect(h.excerpt).toBe("See Models and chapter two. #thinking");
 
     const book = describeNote("books/Maps.md", "---\nid: d_1\ntype: document\nformat: epub\ntitle: Maps and Territories\n---\n\n# Maps\n\n![[2026-12-19 the map]]\n");
     expect(book.kind).toBe("book");
@@ -150,5 +150,11 @@ describe("notes", () => {
     expect(await fs.readText("notes/Two.md")).toBe("[[ONE]]\n");
     graph = new NoteGraph(await loadNotes(fs));
     expect(graph.notes.map((n) => n.path).sort()).toEqual(["books/Book.md", "notes/ONE.md", "notes/Two.md"]);
+  });
+  it("N13 a long highlight is titled by its first words, cut at a word; with no thought, its chapter shows under it", () => {
+    const q = "Every model is a simplification, and the art lies in choosing which details may safely be left out";
+    const h = describeNote("notes/2026-12-19 Every model.md", `---\ntype: highlight\nquote: "${q}"\nchapter: Chapter 2\n---\n> ${q}\n\n## Related\n`);
+    expect(h.title).toBe("Every model is a simplification, and the art lies in…");
+    expect(h.excerpt).toBe("Chapter 2");
   });
 });

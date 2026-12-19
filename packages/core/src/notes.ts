@@ -82,6 +82,32 @@ function excerptOf(body: string): string {
   return "";
 }
 
+function highlightQuote(data: Record<string, unknown>, body: string): string {
+  if (typeof data.quote === "string" && data.quote.trim()) return data.quote.trim().replace(/\s+/g, " ");
+  const lines: string[] = [];
+  for (const l of body.split("\n")) {
+    if (/^>\s?/.test(l)) lines.push(l.replace(/^>\s?/, ""));
+    else if (lines.length) break;
+  }
+  return lines.join(" ").trim().replace(/\s+/g, " ");
+}
+
+/** The quote, cut at a whole word near 60 characters. */
+function shortQuote(q: string): string {
+  if (q.length <= 60) return q;
+  const cut = q.slice(0, 60);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 30 ? cut.slice(0, space) : cut).replace(/[\s,;:.–-]+$/, "")}…`;
+}
+
+/** Under a highlight's title: your thought if you wrote one, else where it's from. */
+function highlightExcerpt(data: Record<string, unknown>, body: string): string {
+  const rest = body.split("\n").filter((l) => !/^>/.test(l)).join("\n").split(/^## /m)[0] ?? "";
+  const thought = excerptOf(rest);
+  if (thought) return thought;
+  return typeof data.chapter === "string" ? data.chapter : "";
+}
+
 /** Reads one note. */
 export function describeNote(path: string, text: string, modified = 0): NoteInfo {
   const { data, body } = parseMarkdown<Record<string, unknown>>(text);
@@ -89,10 +115,12 @@ export function describeNote(path: string, text: string, modified = 0): NoteInfo
   const kind: NoteKind =
     type === "highlight" ? "highlight" : type === "document" ? (data.format === "html" ? "article" : "book") : "note";
   const heading = /^#\s+(.+)$/m.exec(body)?.[1]?.trim();
-  const title = (typeof data.title === "string" && data.title.trim()) || heading || linkName(path);
+  // A highlight is called by its words (its file name starts with the date).
+  const quote = kind === "highlight" ? highlightQuote(data, body) : "";
+  const title = (typeof data.title === "string" && data.title.trim()) || (quote && shortQuote(quote)) || heading || linkName(path);
   const documentId = typeof data.document === "string" ? data.document : kind === "book" || kind === "article" ? (data.id as string | undefined) : undefined;
   const tags = [...new Set([...frontmatterTags(data.tags), ...bodyTags(body)])];
-  return { path, name: linkName(path), title, kind, documentId, tags, links: allLinks(body), excerpt: excerptOf(body), modified };
+  return { path, name: linkName(path), title, kind, documentId, tags, links: allLinks(body), excerpt: kind === "highlight" ? highlightExcerpt(data, body) : excerptOf(body), modified };
 }
 
 /** Every note in the vault: notes anywhere (outside hidden folders and documents/), and the book notes in books/. */

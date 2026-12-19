@@ -363,7 +363,11 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
     saveTimer.current = setTimeout(() => void save(value), 700);
   };
 
-  const html = useMemo(() => renderNote(body, (t) => graph.resolve(t)), [body, graph]);
+  // The title is in the toolbar already: don't repeat the note's own "# Title" under it.
+  const html = useMemo(() => {
+    const shown = body.replace(/^\s*#\s+(.+)\n?/, (m, h: string) => (h.trim() === info.title ? "" : m));
+    return renderNote(shown, (t) => graph.resolve(t));
+  }, [body, graph, info.title]);
 
   const onBodyClick = (e: React.MouseEvent) => {
     const a = (e.target as HTMLElement).closest("a");
@@ -478,7 +482,7 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
         <article className="note-body markdown" onClick={onBodyClick} dangerouslySetInnerHTML={{ __html: html || "<p class='muted'>Empty note. Click Edit to write.</p>" }} />
       )}
 
-      <section className="backlinks" aria-label="Backlinks">
+      <section className={`backlinks ${backlinks.length === 0 ? "backlinks-none" : ""}`} aria-label="Backlinks">
         <h3>
           Linked from <span className="count">{backlinks.length}</span>
         </h3>

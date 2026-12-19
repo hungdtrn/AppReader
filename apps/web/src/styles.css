@@ -1164,6 +1164,7 @@ button.danger { color: #b42318; }
 
 /* ── Phones (and narrow windows) ──────────────────────────────────────── */
 @media (max-width: 700px) {
+  .banner { margin: 12px 12px 0; }
   .topbar {
     flex-wrap: wrap;
     gap: 8px;
@@ -1206,10 +1207,29 @@ button.danger { color: #b42318; }
 
 /* Touch screens: bigger targets. */
 @media (pointer: coarse) {
-  .sel-toolbar button,
+  /* Touch: at least 44px to tap (Apple and Android guidance). */
+  .sel-toolbar button:not(.sel-color),
   .reader-bar button,
-  .topbar button { min-height: 40px; }
+  .topbar button,
+  .notes-filters button,
+  .notes-tags button,
+  .note-toolbar button,
+  .modal button { min-height: 44px; }
+  .chip { min-height: 36px; padding: 6px 14px; font-size: 13px; }
+  /* A colour dot looks 28px but takes a 44px tap. */
+  .sel-color { width: 28px; height: 28px; aspect-ratio: 1; position: relative; }
+  .sel-color::after { content: ""; position: absolute; inset: -8px; }
+  button[aria-label="Close panel"] { min-width: 44px; min-height: 44px; }
 }
+
+/* Keyboard focus in the app's own colour, not the browser's. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* The app's chrome isn't text to select (a long-press on a phone selected titles). */
+.topbar, .reader-bar, .sel-toolbar, .modal h2, .notes-filters, .notes-tags, .graph-toolbar, .note-toolbar .kind, .chip { -webkit-user-select: none; user-select: none; }
 
 .page-turn.left { grid-column: 1; grid-row: 1; }
 .page-turn.right { grid-column: 3; grid-row: 1; }
@@ -1302,3 +1322,6 @@ button.danger { color: #b42318; }
 .rename-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; }
 .rename-form input { flex: 1; min-width: 160px; font-size: 17px; padding: 6px 10px; }
 .rename-form .error { color: var(--danger, #b42318); flex-basis: 100%; }
+/* No backlinks yet: one quiet line, not a section heading louder than the note. */
+.backlinks-none h3 { display: none; }
+.backlinks-none p.muted { font-size: 13px; margin: 0; }
