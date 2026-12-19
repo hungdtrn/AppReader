@@ -190,7 +190,13 @@ describe("phone layout", { timeout: 180000 }, () => {
     const { width, height } = viewport();
     assert.ok(t.x >= 0 && t.x + t.width <= width + 1, `toolbar within the screen width (${t.x}, ${t.width})`);
     assert.ok(t.y >= 0 && t.y + t.height <= height, "toolbar within the screen height");
+    assert.ok(t.height < 70, `one row on a phone (${t.height}px tall)`);
     await page.screenshot({ path: join(SHOTS, "phone-toolbar.png") });
+    // The rest are under ⋯.
+    await page.locator(".sel-toolbar").getByRole("button", { name: "More" }).tap();
+    for (const name of ["Look up", "Search", "Web", "Copy"]) await page.locator(".sel-toolbar").getByRole("button", { name, exact: true }).waitFor();
+    const opened = await box(".sel-toolbar");
+    assert.ok(opened.x >= 0 && opened.x + opened.width <= width + 1 && opened.y >= 0 && opened.y + opened.height <= height, "the opened toolbar fits");
     await page.locator(".sel-toolbar [aria-label^=\"Highlight\"]").first().tap();
     await page.locator(".sel-toolbar").waitFor({ state: "detached" });
     // The panel doesn't open by itself on a phone; a bar offers the Related list instead.

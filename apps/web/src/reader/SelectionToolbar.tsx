@@ -33,6 +33,9 @@ const GAP = 10;
 export function SelectionToolbar({ selection, onAction }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  // Phones: one row of the main actions; the rest under ⋯.
+  const compact = window.innerWidth <= 700;
+  const [more, setMore] = useState(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -45,7 +48,7 @@ export function SelectionToolbar({ selection, onAction }: Props) {
     const center = (rect.left + rect.right) / 2;
     const left = Math.max(8, Math.min(center - w / 2, window.innerWidth - w - 8));
     setPos({ top, left });
-  }, [selection]);
+  }, [selection, more]);
 
   // A single word is most likely something to look up, so Look up comes first.
   const singleWord = !/\s/.test(selection.text.trim());
@@ -100,7 +103,17 @@ export function SelectionToolbar({ selection, onAction }: Props) {
       // Keep the selection in the book when the toolbar is clicked.
       onMouseDown={(e) => e.preventDefault()}
     >
-      {singleWord ? [lookup, search, web, ask, colors, copy] : [colors, ask, lookup, search, web, copy]}
+      {(() => {
+        const all = singleWord ? [lookup, search, web, ask, colors, copy] : [colors, ask, lookup, search, web, copy];
+        if (!compact) return all;
+        const main = singleWord ? [lookup, colors] : [colors, ask];
+        const toggle = (
+          <button key="more" type="button" className="sel-more" aria-label="More" aria-expanded={more} onClick={() => setMore(!more)}>
+            ⋯
+          </button>
+        );
+        return more ? [...main, toggle, ...all.filter((b) => !main.includes(b))] : [...main, toggle];
+      })()}
     </div>
   );
 }
