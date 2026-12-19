@@ -1244,7 +1244,7 @@ button.danger { color: #b42318; }
 .save-state { font-size: 12px; color: var(--muted); }
 .save-state.error { color: var(--danger); }
 .note-tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
-.note-tags .tag { font-size: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); padding: 1px 8px; border-radius: 999px; }
+.note-tags .tag { border: 0; cursor: pointer; font: inherit; font-size: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); padding: 1px 8px; border-radius: 999px; }
 .note-body { max-width: 72ch; line-height: 1.65; font-size: 16px; }
 .note-body blockquote { margin: 0 0 1em; padding: 6px 14px; border-left: 3px solid var(--highlight); background: color-mix(in srgb, var(--highlight) 14%, transparent); border-radius: 0 6px 6px 0; }
 .note-body h1 { font-size: 1.5em; }
@@ -1299,3 +1299,6 @@ button.danger { color: #b42318; }
   .graph-full { min-height: 60vh; }
   .graph-option { margin-left: 0; }
 }
+.rename-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.rename-form input { flex: 1; min-width: 160px; font-size: 17px; padding: 6px 10px; }
+.rename-form .error { color: var(--danger, #b42318); flex-basis: 100%; }

@@ -3,7 +3,7 @@
 // Links are the [[wikilinks]] written in the notes, so Obsidian shows the
 // same ones. On a phone, the explorer and the note take turns on screen.
 
-import { backlinkContext, createNote, describeNote, loadNotes, NoteGraph, type NoteInfo, type NoteKind, type Vault } from "@appreader/core";
+import { backlinkContext, createNote, describeNote, loadNotes, NoteGraph, renameNote, type NoteInfo, type NoteKind, type Vault } from "@appreader/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GraphView } from "./GraphView";
@@ -42,8 +42,14 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
   const [query, setQuery] = useState("");
   const [openPath, setOpenPath] = useState<string | null>(initialPath ?? null);
   const [creating, setCreating] = useState(false);
-  const [showGraph, setShowGraph] = useState(false);
-  const [hideOrphans, setHideOrphans] = useState(true);
+  // The graph is what Notes shows first (on a wide screen), as in Obsidian.
+  const [showGraph, setShowGraph] = useState(() => !initialPath && window.matchMedia("(min-width: 701px)").matches);
+  const [hideOrphans, setHideOrphans] = useState(false);
+  /** Opens a note (which takes the graph's place). */
+  const openNote = useCallback((p: string) => {
+    setShowGraph(false);
+    setOpenPath(p);
+  }, []);
 
   const reload = useCallback(async () => setNotes(await loadNotes(vault.fs)), [vault]);
   useEffect(() => {
@@ -85,12 +91,12 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
   const openOrCreate = useCallback(
     async (target: string) => {
       const existing = graph.resolve(target);
-      if (existing) return setOpenPath(existing);
+      if (existing) return openNote(existing);
       const path = await createNote(vault.fs, target);
       updated(path, await vault.fs.readText(path));
-      setOpenPath(path);
+      openNote(path);
     },
-    [graph, vault, updated],
+    [graph, vault, updated, openNote],
   );
 
   return (
@@ -182,11 +188,21 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
             vault={vault}
             path={openPath}
             graph={graph}
-            onOpen={(p) => setOpenPath(p)}
+            onOpen={openNote}
             onOpenTarget={(t) => void openOrCreate(t)}
             onClose={() => setOpenPath(null)}
             onSaved={updated}
             onOpenDocument={onOpenDocument}
+            onTag={(t) => {
+              setTag(t);
+              setFilter("all");
+              setOpenPath(null);
+            }}
+            onRenamed={async (p) => {
+              await reload();
+              setOpenPath(p);
+              onChanged();
+            }}
           />
         ) : (
           <section className="note-pane note-pane-empty">
@@ -202,7 +218,7 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
             const path = await createNote(vault.fs, title);
             updated(path, await vault.fs.readText(path));
             setCreating(false);
-            setOpenPath(path);
+            openNote(path);
           }}
         />
       )}
@@ -255,9 +271,13 @@ interface PaneProps {
   onClose: () => void;
   onSaved: (path: string, text: string) => void;
   onOpenDocument: (id: string, at?: string) => void;
+  /** Show the notes with this #tag. */
+  onTag: (tag: string) => void;
+  /** The note was renamed (links elsewhere were updated too). */
+  onRenamed: (newPath: string) => void;
 }
 
-function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, onOpenDocument }: PaneProps) {
+function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, onOpenDocument, onRenamed, onTag }: PaneProps) {
   const info = graph.byPath.get(path)!;
   const [text, setText] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -266,6 +286,9 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
   const [backlinks, setBacklinks] = useState<{ path: string; lines: string[] }[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const canRename = info.kind === "note" || info.kind === "highlight";
 
   useEffect(() => {
     let live = true;
@@ -366,8 +389,56 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
           ←
         </button>
         <span className={`kind kind-${info.kind}`}>{KIND_LABEL[info.kind]}</span>
-        <h2 className="note-title">{info.title}</h2>
+        {renaming !== null ? (
+          <form
+            className="rename-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              clearTimeout(saveTimer.current);
+              if (pending.current !== null) await save(pending.current);
+              try {
+                const r = await renameNote(vault.fs, graph, path, renaming);
+                setRenaming(null);
+                setRenameError(null);
+                onRenamed(r.path);
+              } catch (err) {
+                setRenameError(err instanceof Error ? err.message : String(err));
+              }
+            }}
+          >
+            <input
+              autoFocus
+              aria-label="New name"
+              value={renaming}
+              onChange={(e) => setRenaming(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setRenaming(null);
+                  setRenameError(null);
+                }
+              }}
+            />
+            <button type="submit" className="primary">
+              Rename
+            </button>
+            <button type="button" onClick={() => (setRenaming(null), setRenameError(null))}>
+              Cancel
+            </button>
+            {renameError && (
+              <span role="alert" className="error small">
+                {renameError}
+              </span>
+            )}
+          </form>
+        ) : (
+          <h2 className="note-title">{info.title}</h2>
+        )}
         <div className="note-toolbar-actions">
+          {canRename && renaming === null && (
+            <button type="button" onClick={() => setRenaming(info.name)} title="Rename this note; links to it follow">
+              Rename
+            </button>
+          )}
           {editing && <span className={`save-state ${saveState}`}>{saveState === "saving" ? "Saving…" : saveState === "error" ? "Couldn’t save" : "Saved"}</span>}
           {documentId && (
             <button type="button" onClick={() => onOpenDocument(documentId, info.kind === "highlight" ? meta.location : undefined)}>
@@ -393,9 +464,9 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
       {info.tags.length > 0 && (
         <div className="note-tags">
           {info.tags.map((t) => (
-            <span key={t} className="tag">
+            <button key={t} type="button" className="tag" title={`Show notes tagged #${t}`} onClick={() => onTag(t)}>
               #{t}
-            </span>
+            </button>
           ))}
         </div>
       )}

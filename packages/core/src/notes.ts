@@ -7,7 +7,7 @@ import type { VaultFS } from "./fs";
 import { newId } from "./ids";
 import { listMarkdownFiles } from "./indexer";
 import { linkName, wikiLinks } from "./links";
-import { joinPath, safeFileName } from "./paths";
+import { dirname, joinPath, safeFileName } from "./paths";
 import { VAULT_DIRS } from "./vault";
 
 /** What a note is: a highlight, a note you wrote, a book's note, or a saved web page's note. */
@@ -243,4 +243,84 @@ export async function createNote(fs: VaultFS, title: string, body = ""): Promise
   const text = stringifyMarkdown({ id: newId("n"), type: "note", created: today() }, `# ${clean}\n\n${body}`.trimEnd() + "\n");
   await fs.writeText(path, text);
   return path;
+}
+
+export interface RenameResult {
+  /** The note's new path. */
+  path: string;
+  /** Notes whose [[links]] were updated. */
+  updated: string[];
+}
+
+/**
+ * Renames a note (its file name is what [[links]] call it) and updates every
+ * [[link]] and ![[embed]] to it across the vault, keeping "|alias" and
+ * "#heading". The note's own "# Title" heading follows if it matched the old
+ * name. Books' and saved pages' notes keep their names (the library owns them).
+ */
+export async function renameNote(fs: VaultFS, graph: NoteGraph, path: string, newTitle: string): Promise<RenameResult> {
+  const info = graph.byPath.get(path);
+  if (!info) throw new Error("That note isn't in the vault any more.");
+  if (info.kind === "book" || info.kind === "article") throw new Error("A book's note keeps the book's name.");
+  const base = safeFileName(newTitle.trim());
+  if (!base) throw new Error("Give the note a name.");
+  const oldName = info.name;
+  if (base === oldName) return { path, updated: [] };
+  const target = joinPath(dirname(path), `${base}.md`);
+  // Only the case changed: same file on case-insensitive disks, so go through a temporary name.
+  const sameIgnoringCase = base.toLowerCase() === oldName.toLowerCase();
+  if (!sameIgnoringCase && (await fs.exists(target))) throw new Error(`There is already a note called “${base}”.`);
+
+  // Which notes link here (before anything moves).
+  const linking = graph.notes.filter((n) => n.path !== path && n.links.some((l) => graph.resolve(l) === path)).map((n) => n.path);
+
+  let text = await fs.readText(path);
+  const { data, body } = parseMarkdown(text);
+  const heading = new RegExp(`^# ${escapeRegExp(oldName)}\\s*$`, "m");
+  if (heading.test(body)) text = stringifyMarkdown(data, body.replace(heading, `# ${base}`));
+  text = relink(text, oldName, base);
+  if (sameIgnoringCase) {
+    const tmp = joinPath(dirname(path), `.${base}.renaming.md`);
+    await fs.writeText(tmp, text);
+    await fs.remove(path);
+    await fs.writeText(target, text);
+    await fs.remove(tmp);
+  } else {
+    await fs.writeText(target, text);
+    await fs.remove(path);
+  }
+
+  const updated: string[] = [];
+  for (const p of linking) {
+    const before = await fs.readText(p);
+    const after = relink(before, oldName, base);
+    if (after !== before) {
+      await fs.writeText(p, after);
+      updated.push(p);
+    }
+  }
+  return { path: target, updated };
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Rewrites [[old]], [[old|alias]], [[old#heading]], ![[old]] (case ignored, folder prefix allowed) to the new name. Leaves code alone. */
+export function relink(text: string, oldName: string, newName: string): string {
+  const old = oldName.toLowerCase();
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part.replace(/(!?)\[\[([^\]\n|#]+)((?:#[^\]\n|]*)?)((?:\|[^\]\n]*)?)\]\]/g, (m, bang: string, t: string, hash: string, alias: string) => {
+            const name = t.trim().replace(/\.md$/i, "");
+            const last = name.split("/").pop() ?? name;
+            if (last.toLowerCase() !== old) return m;
+            const prefix = name.includes("/") ? name.slice(0, name.length - last.length) : "";
+            return `${bang}[[${prefix}${newName}${hash}${alias}]]`;
+          }),
+    )
+    .join("");
 }

@@ -770,7 +770,12 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
     return () => {
       cancelled = true;
       void flushSave();
-      view?.close();
+      // Closing while the book is still opening must never break the app.
+      try {
+        view?.close();
+      } catch (e) {
+        console.warn("closing the book:", e);
+      }
       view?.remove();
       viewRef.current = null;
     };

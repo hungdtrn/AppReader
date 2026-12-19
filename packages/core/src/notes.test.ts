@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MemoryFS } from "./memory-fs";
-import { NoteGraph, backlinkContext, bodyTags, createNote, describeNote, loadNotes } from "./notes";
+import { NoteGraph, backlinkContext, bodyTags, createNote, describeNote, loadNotes, relink, renameNote } from "./notes";
 import { Vault } from "./vault";
 
 async function vaultWith(files: Record<string, string>) {
@@ -112,5 +112,43 @@ describe("notes", () => {
   it("N9 the excerpt is plain text: no link or picture syntax", () => {
     const n = describeNote("books/Maps.md", "---\ntype: document\n---\n# Maps\n\n[Original](https://x.example/a) · The Cartographer ![pic](a.png)\n", 0);
     expect(n.excerpt).toBe("Original · The Cartographer");
+  });
+  it("N10 relink: alias, heading, embed and folder prefix kept; other names and code left alone", () => {
+    const t = "See [[Old]], [[old|that one]], [[Old#Part]], ![[Old]], [[notes/Old]], [[Older]], `[[Old]]`.";
+    expect(relink(t, "Old", "New")).toBe("See [[New]], [[New|that one]], [[New#Part]], ![[New]], [[notes/New]], [[Older]], `[[Old]]`.");
+  });
+
+  it("N11 renaming a note moves the file, updates its heading and every link to it", async () => {
+    const fs = new MemoryFS();
+    await fs.mkdir("notes");
+    await fs.mkdir("books");
+    await fs.writeText("notes/Old idea.md", "---\ntype: note\n---\n# Old idea\n\nText.\n");
+    await fs.writeText("notes/A.md", "---\ntype: note\n---\nSee [[Old idea|this]] and [[Elsewhere]].\n");
+    await fs.writeText("books/Book.md", "---\ntype: document\n---\n![[Old idea]]\n");
+    const graph = new NoteGraph(await loadNotes(fs));
+    const r = await renameNote(fs, graph, "notes/Old idea.md", "Better idea");
+    expect(r.path).toBe("notes/Better idea.md");
+    expect(await fs.exists("notes/Old idea.md")).toBe(false);
+    expect(await fs.readText("notes/Better idea.md")).toMatch(/^# Better idea$/m);
+    expect(await fs.readText("notes/A.md")).toContain("[[Better idea|this]] and [[Elsewhere]]");
+    expect(await fs.readText("books/Book.md")).toContain("![[Better idea]]");
+    expect(r.updated.sort()).toEqual(["books/Book.md", "notes/A.md"]);
+  });
+
+  it("N12 renaming never overwrites another note; a book's note can't be renamed; a case-only rename works", async () => {
+    const fs = new MemoryFS();
+    await fs.mkdir("notes");
+    await fs.mkdir("books");
+    await fs.writeText("notes/One.md", "# One\n");
+    await fs.writeText("notes/Two.md", "[[one]]\n");
+    await fs.writeText("books/Book.md", "---\ntype: document\n---\n# Book\n");
+    let graph = new NoteGraph(await loadNotes(fs));
+    await expect(renameNote(fs, graph, "notes/One.md", "Two")).rejects.toThrow(/already a note/);
+    await expect(renameNote(fs, graph, "books/Book.md", "X")).rejects.toThrow(/book/);
+    const r = await renameNote(fs, graph, "notes/One.md", "ONE");
+    expect(r.path).toBe("notes/ONE.md");
+    expect(await fs.readText("notes/Two.md")).toBe("[[ONE]]\n");
+    graph = new NoteGraph(await loadNotes(fs));
+    expect(graph.notes.map((n) => n.path).sort()).toEqual(["books/Book.md", "notes/ONE.md", "notes/Two.md"]);
   });
 });

@@ -35,3 +35,8 @@ copy a newer commit and note it here.
   null" or "Cannot read properties of null (reading 'querySelectorAll')"
   (seen when opening a saved web page on a phone screen). Re-apply this when
   updating.
+- `paginator.js`, `Paginator.destroy`: `this.#view?.destroy()`. Closing a
+  book before its first section has loaded (no view yet) threw "Cannot read
+  properties of undefined (reading 'destroy')", which blanked the app when
+  going back to Notes right after opening a highlight. Re-apply this when
+  updating.

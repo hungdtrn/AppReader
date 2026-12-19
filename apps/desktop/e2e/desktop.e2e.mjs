@@ -1006,7 +1006,8 @@ describe("desktop app", { timeout: 780000 }, () => {
   step("D45 the graph draws in the desktop app (WebGL in the system web view) and a note's local graph shows its link", async () => {
     await (await b.$("button=Notes")).click();
     await (await b.$(".notes-view")).waitForExist({ timeout: 10000 });
-    await (await b.$("button=Graph")).click();
+    // Notes opens on the graph.
+    await waitFor(async () => (await (await b.$("button=Graph")).getAttribute("aria-pressed")) === "true", { message: "the graph is shown first" });
     await waitFor(async () => Number(await b.execute(() => document.querySelector(".graph-full .graph-canvas")?.dataset.nodes ?? 0)) >= 2, { message: "the graph has the linked notes" });
     assert.equal(await (await b.$(".graph-empty")).isExisting(), false, "drawn (WebGL works)");
     assert.ok(await b.execute(() => document.querySelectorAll(".graph-full canvas").length > 0));
@@ -1016,7 +1017,6 @@ describe("desktop app", { timeout: 780000 }, () => {
     });
     assert.ok(radii.length > 0 && radii.every((r) => r >= 3 && r <= 30), `dots are a readable size, not filling the screen (${radii.map(Math.round)})`);
     await h.screenshot(join(SHOTS, "graph.png"));
-    await (await b.$("button=Graph")).click();
     await clickNoteItem("Desktop thought");
     await waitFor(async () => Number(await b.execute(() => document.querySelector(".graph-local .graph-canvas")?.dataset.nodes ?? 0)) === 2, { message: "the local graph: this note and Second note" });
     await (await b.$("button=← Library")).click();

@@ -1793,12 +1793,13 @@ describe("web app", { timeout: 720000 }, () => {
   step("W77 Graph: every linked note is a dot; clicking a dot opens that note", async () => {
     await page.getByRole("button", { name: "Notes" }).click();
     await page.locator(".notes-view").waitFor();
-    await page.getByRole("button", { name: "Graph", exact: true }).click();
+    // Notes opens on the graph (as in Obsidian), showing every note, linked or not.
+    assert.equal(await page.getByRole("button", { name: "Graph", exact: true }).getAttribute("aria-pressed"), "true", "the graph is shown first");
     const canvas = page.getByRole("img", { name: /^Graph of notes/ });
     await canvas.waitFor();
     await page.waitForFunction(() => Number(document.querySelector(".graph-full .graph-canvas")?.dataset.nodes) > 0);
-    const linked = Number(await canvas.getAttribute("data-nodes"));
-    assert.ok(linked >= 3, `linked notes drawn (${linked})`);
+    const every = Number(await canvas.getAttribute("data-nodes"));
+    assert.equal(every, await notesList().count(), "every note is a dot");
     assert.ok(Number(await canvas.getAttribute("data-edges")) >= 2, "links drawn");
     assert.equal(await page.locator(".graph-full canvas").count() > 0, true, "drawn on a canvas (WebGL)");
     const radii = await page.evaluate(() => {
@@ -1806,9 +1807,16 @@ describe("web app", { timeout: 720000 }, () => {
       return el.graphNodes().map((k) => el.nodeRadius(k));
     });
     assert.ok(radii.length > 0 && radii.every((r) => r >= 3 && r <= 30), `dots are a readable size, not filling the screen (${radii.map(Math.round)})`);
-    await page.getByLabel("Hide notes without links").uncheck();
-    await page.waitForFunction((n) => Number(document.querySelector(".graph-full .graph-canvas")?.dataset.nodes) > n, linked);
+    // More links, bigger dot.
+    const bySize = await page.evaluate(() => {
+      const el = document.querySelector(".graph-full .graph-canvas");
+      return el.graphNodes().map((k) => ({ k, links: el.graphLinks(k), r: el.nodeRadius(k) }));
+    });
+    for (const x of bySize) for (const y of bySize) if (x.links > y.links) assert.ok(x.r > y.r, `${x.k} (${x.links} links) is bigger than ${y.k} (${y.links})`);
     await page.getByLabel("Hide notes without links").check();
+    await page.waitForFunction((n) => Number(document.querySelector(".graph-full .graph-canvas")?.dataset.nodes) < n, every);
+    const linked = Number(await canvas.getAttribute("data-nodes"));
+    assert.ok(linked >= 3, `linked notes drawn (${linked})`);
     const at = await page.evaluate(() => {
       const el = document.querySelector(".graph-full .graph-canvas");
       const key = el.graphNodes().find((k) => k.includes("Lossy summaries"));
@@ -1841,5 +1849,41 @@ describe("web app", { timeout: 720000 }, () => {
     await page.getByRole("button", { name: "Graph", exact: true }).click();
     await page.getByRole("button", { name: "← Library" }).click();
     await page.locator(".shelf").waitFor();
+  });
+  step("W79 Rename: the file gets the new name, and every [[link]] to it follows (alias kept)", async () => {
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
+    await page.locator(".notes-list .note-item").filter({ has: page.locator(".note-item-title", { hasText: /^Models are compression$/ }) }).click();
+    await page.getByRole("button", { name: "Rename", exact: true }).click();
+    const input = page.getByLabel("New name");
+    await input.fill("Lossy summaries");
+    await page.locator(".rename-form").getByRole("button", { name: "Rename" }).click();
+    await page.getByRole("alert").filter({ hasText: "already a note" }).waitFor();
+    await input.fill("Models compress");
+    await input.press("Enter");
+    await page.locator(".note-pane .note-title", { hasText: "Models compress" }).waitFor();
+    const files = await vaultList("notes");
+    assert.ok(files.includes("Models compress.md") && !files.includes("Models are compression.md"), files.join(", "));
+    assert.match(await vaultFile("notes", "Lossy summaries.md"), /\[\[Models compress\]\]/);
+    assert.doesNotMatch(await vaultFile("notes", "Lossy summaries.md"), /Models are compression/);
+    await page.getByRole("region", { name: "Backlinks" }).getByRole("button", { name: "Lossy summaries" }).waitFor();
+  });
+
+  step("W80 a note's #tag shows every note with that tag", async () => {
+    await page.locator(".note-tags").getByRole("button", { name: "#compression" }).click();
+    await page.locator(".notes-tags button[aria-pressed=true]", { hasText: "#compression" }).waitFor();
+    const titles = await page.locator(".notes-list .note-item-title").allTextContents();
+    assert.deepEqual(titles, ["Models compress"]);
+    await page.locator(".notes-tags button[aria-pressed=true]").click();
+    await page.getByRole("button", { name: "← Library" }).click();
+    await page.locator(".shelf").waitFor();
+  });
+  step("W81 closing a book while it is still opening never breaks the app", async () => {
+    const before = problems.length;
+    for (let i = 0; i < 4; i++) {
+      await page.locator(".shelf .book").first().click();
+      await page.getByRole("button", { name: "← Library" }).click({ delay: i * 40 });
+      await page.locator(".shelf").waitFor();
+    }
+    assert.deepEqual(problems.slice(before).filter((p) => /pageerror/.test(p)), []);
   });
 });
