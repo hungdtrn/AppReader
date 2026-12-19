@@ -24,7 +24,26 @@ permissions:
   packages: write # the sync server image (ghcr.io)
 
 jobs:
+  # Make the release once, before the builds: two builds creating it at the
+  # same moment made one of them fail ("already_exists").
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
+          NAME: ${{ github.ref_type == 'tag' && format('AppReader {0}', github.ref_name) || format('AppReader dev build {0}', github.run_number) }}
+          DRAFT: ${{ github.ref_type == 'tag' }}
+          PRERELEASE: ${{ github.ref_type != 'tag' }}
+        run: |
+          if gh api "repos/${{ github.repository }}/releases/tags/$TAG" > /dev/null 2>&1; then exit 0; fi
+          gh api "repos/${{ github.repository }}/releases" -f tag_name="$TAG" -f target_commitish="${{ github.sha }}" -f name="$NAME" \
+            -f body="Download the installer for your system from Assets below. Built from ${{ github.ref_name }} at ${{ github.sha }}." \
+            -F draft="$DRAFT" -F prerelease="$PRERELEASE" > /dev/null
+
   build:
+    needs: release
     strategy:
       fail-fast: false
       matrix:
