@@ -115,6 +115,22 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.waitForTimeout(800);
     const view = await box(".book-view");
     assert.ok(view.width >= viewport().width - 2, `book is full width (${view.width})`);
+    // Every tool in the bar is fully on screen and big enough to tap; the rest are under ⋯.
+    const cut = await page.evaluate(() =>
+      [...document.querySelectorAll(".reader-bar button")]
+        .filter((b) => b.offsetParent !== null)
+        .map((b) => ({ t: b.getAttribute("aria-label") ?? b.textContent.trim(), r: b.getBoundingClientRect() }))
+        .filter(({ r }) => r.right > innerWidth + 0.5 || r.left < -0.5 || r.height < 43.5 || r.width < 43.5)
+        .map(({ t, r }) => `${t} (${Math.round(r.left)}–${Math.round(r.right)}, ${Math.round(r.width)}×${Math.round(r.height)})`),
+    );
+    assert.deepEqual(cut, [], "reader bar buttons cut off or too small");
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("button", { name: "Contents" }).waitFor();
+    const menu = await box(".reader-more.open");
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= viewport().width, "the ⋯ menu fits");
+    await page.screenshot({ path: join(SHOTS, "phone-reader-more.png") });
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.locator(".reader-more.open").waitFor({ state: "detached" }).catch(() => {});
     const before = await page.locator(".percent").textContent();
     const y = view.y + view.height / 2;
     await swipe(view.x + view.width * 0.85, view.x + view.width * 0.15, y);

@@ -80,6 +80,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
   const [tocOpen, setTocOpen] = useState(false);
   const [fixedLayout, setFixedLayout] = useState(false);
   const [reading, setReading] = useState<ReadingSettings>(loadReadingSettings);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [readingOpen, setReadingOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [zoom, setZoom] = useState(() => localStorage.getItem(ZOOM_KEY) ?? "fit-page");
@@ -857,7 +858,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
     <div className={`reader${panelOpen ? " with-panel" : ""}${focusMode ? " focus" : ""}`}>
       <header className="reader-bar">
         <button type="button" onClick={() => void close()} title={`Back to ${closeLabel.toLowerCase()}`}>
-          ← {closeLabel}
+          ← <span className="back-label">{closeLabel}</span>
         </button>
         <div className="reader-title">
           <span className="book-title">{doc.title}</span>
@@ -865,36 +866,42 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
         </div>
         <div className="reader-tools">
           {sync?.getStatus().connected && <SyncControl service={sync} />}
-          {doc.format === "html" && (
-            <button type="button" onClick={() => void toggleArchived()} title={archived ? "Move back to Read later" : "Done reading: archive it and go back to the library"}>
-              {archived ? "Unarchive" : "Archive"}
-            </button>
-          )}
           <button type="button" onClick={() => showPanel(!panelOpen)} aria-expanded={panelOpen} title="Search (Ctrl+K)">
             Search
           </button>
-          <button type="button" onClick={() => setListOpen((o) => !o)} aria-expanded={listOpen}>
-            Highlights{highlights.length ? ` (${highlights.length})` : ""}
+          {/* On a phone these go under ⋯ so the bar fits; on a wide screen they sit in the bar. */}
+          <button type="button" className="more-toggle" aria-label="More" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+            ⋯
           </button>
-          {toc.length > 0 && (
-            <button type="button" onClick={() => setTocOpen((o) => !o)} aria-expanded={tocOpen}>
-              Contents
-            </button>
-          )}
-          {fixedLayout ? (
-            <button type="button" onClick={() => changeZoom(zoom === "fit-page" ? "fit-width" : "fit-page")}>
-              {zoom === "fit-page" ? "Fit width" : "Fit page"}
-            </button>
-          ) : (
-            <div className="font-size" role="group" aria-label="Text size">
-              <button type="button" onClick={() => changeFont(-1)} aria-label="Smaller text">
-                A−
+          <div className={`reader-more${moreOpen ? " open" : ""}`} onClick={() => setMoreOpen(false)}>
+            {doc.format === "html" && (
+              <button type="button" onClick={() => void toggleArchived()} title={archived ? "Move back to Read later" : "Done reading: archive it and go back to the library"}>
+                {archived ? "Unarchive" : "Archive"}
               </button>
-              <button type="button" onClick={() => changeFont(1)} aria-label="Larger text">
-                A+
+            )}
+            <button type="button" onClick={() => setListOpen((o) => !o)} aria-expanded={listOpen}>
+              Highlights{highlights.length ? ` (${highlights.length})` : ""}
+            </button>
+            {toc.length > 0 && (
+              <button type="button" onClick={() => setTocOpen((o) => !o)} aria-expanded={tocOpen}>
+                Contents
               </button>
-            </div>
-          )}
+            )}
+            {fixedLayout ? (
+              <button type="button" onClick={() => changeZoom(zoom === "fit-page" ? "fit-width" : "fit-page")}>
+                {zoom === "fit-page" ? "Fit width" : "Fit page"}
+              </button>
+            ) : (
+              <div className="font-size" role="group" aria-label="Text size" onClick={(e) => e.stopPropagation()}>
+                <button type="button" onClick={() => changeFont(-1)} aria-label="Smaller text">
+                  A−
+                </button>
+                <button type="button" onClick={() => changeFont(1)} aria-label="Larger text">
+                  A+
+                </button>
+              </div>
+            )}
+          </div>
           <div className="reading-settings-wrap">
             <button type="button" onClick={() => setReadingOpen((o) => !o)} aria-expanded={readingOpen} aria-label="Reading settings" title="Reading settings: theme, font, spacing, layout">
               Aa

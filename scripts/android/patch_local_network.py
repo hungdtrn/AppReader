@@ -46,6 +46,10 @@ imports = [
     "android.webkit.JavascriptInterface",
     "android.webkit.WebView",
     "android.widget.PopupMenu",
+    "android.content.res.Configuration",
+    "androidx.core.view.ViewCompat",
+    "androidx.core.view.WindowCompat",
+    "androidx.core.view.WindowInsetsCompat",
 ]
 pkg = re.search(r"^package .*$", k, re.M)
 add = "".join(f"\nimport {i}" for i in imports if f"import {i}\n" not in k + "\n")
@@ -97,6 +101,30 @@ members = '''
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     webView.addJavascriptInterface(LocalNetworkBridge(), "AppReaderAndroid")
+    keepClearOfSystemBars(webView)
+  }
+
+  // AppReader: Android draws apps edge to edge (under the status bar, the
+  // camera cut-out and the navigation bar). Keep the app's own bars clear of
+  // them, and of the keyboard, by padding the web view's container; the
+  // padding shows the app's background colour, with matching bar icons.
+  private fun keepClearOfSystemBars(@Suppress("UNUSED_PARAMETER") webView: WebView) {
+    // The window's content frame: the web view is placed inside it.
+    val root = window.decorView.findViewById<View>(android.R.id.content)
+    val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    root.setBackgroundColor(if (night) 0xFF16191F.toInt() else 0xFFFAF8F3.toInt())
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+      isAppearanceLightStatusBars = !night
+      isAppearanceLightNavigationBars = !night
+    }
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+      val bars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+      )
+      v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
+    ViewCompat.requestApplyInsets(root)
   }
 
   inner class LocalNetworkBridge {

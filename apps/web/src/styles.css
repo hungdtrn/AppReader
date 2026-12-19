@@ -1325,3 +1325,27 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* No backlinks yet: one quiet line, not a section heading louder than the note. */
 .backlinks-none h3 { display: none; }
 .backlinks-none p.muted { font-size: 13px; margin: 0; }
+
+/* Reader bar: on a wide screen every tool sits in the bar; on a phone the
+   less used ones are under ⋯ so nothing is cut off. */
+.more-toggle { display: none; }
+.reader-more { display: contents; }
+@media (max-width: 700px) {
+  .reader-bar { position: relative; flex-wrap: nowrap; }
+  .reader-bar .back-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .reader-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reader-title .chapter { display: none; }
+  .reader-tools { flex: none; flex-wrap: nowrap; overflow: visible; }
+  .more-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; font-size: 20px; line-height: 1; }
+  .reader-bar > button:first-child, .reading-settings-wrap > button { min-width: 44px; }
+  .reader-more { display: none; }
+  .reader-more.open {
+    display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+    position: absolute; top: calc(100% + 4px); right: 8px; z-index: 30; min-width: 200px;
+    padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+  }
+  .reader-more.open > button, .reader-more.open .font-size { width: 100%; justify-content: flex-start; }
+  .reader-more.open .font-size { display: flex; gap: 6px; }
+  .reader-more.open .font-size button { flex: 1; }
+}

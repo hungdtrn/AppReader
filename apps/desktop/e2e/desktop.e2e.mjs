@@ -259,7 +259,7 @@ describe("desktop app", { timeout: 780000 }, () => {
     const frame = await bookFrameInfo();
     assert.ok(frame.hasCanvas, "PDF page drawn");
     assert.match(frame.text, /Systems thinking/);
-    assert.equal((await texts(".reader-tools button")).at(-2), "Fit width");
+    assert.equal((await texts(".reader-tools button:not(.more-toggle)")).at(-2), "Fit width");
     const before = await text(".percent");
     await b.keys("ArrowRight");
     await waitFor(async () => (await text(".percent")) !== before, { message: "PDF page turn" });
@@ -365,7 +365,7 @@ describe("desktop app", { timeout: 780000 }, () => {
     await waitFor(async () => (await texts(".meta .title")).length === 3, { message: "library after restart", timeout: 20000 });
     await openBook("Maps and Territories");
     await waitFor(async () => (await drawnIds()).includes(note.id), { message: "highlight drawn after restart" });
-    assert.deepEqual(await texts(".reader-tools button"), ["Search", "Highlights (1)", "Contents", "A−", "A+", "Aa"]);
+    assert.deepEqual(await texts(".reader-tools button:not(.more-toggle)"), ["Search", "Highlights (1)", "Contents", "A−", "A+", "Aa"]);
     await backToLibrary();
   });
 

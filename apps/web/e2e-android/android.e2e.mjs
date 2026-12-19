@@ -391,6 +391,7 @@ describe("Android app", { timeout: 600_000 }, () => {
     const width = await page.evaluate(() => window.innerWidth);
     const view = await page.locator(".book-view").boundingBox();
     assert.ok(view.width >= width - 2, `full width (${view.width} of ${width})`);
+    await page.getByRole("button", { name: "More" }).click(); // on a phone, Archive is under ⋯
     await page.getByRole("button", { name: "Archive" }).click();
     await page.locator(".library").waitFor();
     await eventually(async () => /^status: archived$/m.test(await readFile(join(sync.vaultDir, "books", "How maps lie.md"), "utf8")), "archived on the server", 60_000);
