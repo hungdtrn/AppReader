@@ -26,6 +26,7 @@ const vault = mkdtempSync(join(tmpdir(), "appreader vault ")); // a space in the
 
 // Read text through the page: WebKit's driver reports '' for some visible text.
 const text = (sel) => b.execute((s) => document.querySelector(s)?.textContent?.trim() ?? null, sel);
+const clickNoteItem = async (title) => b.execute((t) => [...document.querySelectorAll(".note-item")].find((e) => e.querySelector(".note-item-title")?.textContent === t)?.click(), title);
 const texts = (sel) => b.execute((s) => [...document.querySelectorAll(s)].map((e) => e.textContent.trim()), sel);
 const readNote = (name) => readFileSync(join(vault, "books", name), "utf8");
 const bookNotes = () => readdirSync(join(vault, "books")).filter((f) => f.endsWith(".md"));
@@ -999,6 +1000,25 @@ describe("desktop app", { timeout: 780000 }, () => {
     await waitFor(async () => (await texts(".backlinks button")).includes("Desktop thought"), { message: "listed under Linked from" });
     assert.ok(existsSync(join(folder, "notes", "Second note.md")));
     await h.screenshot(join(SHOTS, "notes.png"));
+    await (await b.$("button=← Library")).click();
+    await (await b.$(".shelf")).waitForExist({ timeout: 10000 });
+  });
+  step("D45 the graph draws in the desktop app (WebGL in the system web view) and a note's local graph shows its link", async () => {
+    await (await b.$("button=Notes")).click();
+    await (await b.$(".notes-view")).waitForExist({ timeout: 10000 });
+    await (await b.$("button=Graph")).click();
+    await waitFor(async () => Number(await b.execute(() => document.querySelector(".graph-full .graph-canvas")?.dataset.nodes ?? 0)) >= 2, { message: "the graph has the linked notes" });
+    assert.equal(await (await b.$(".graph-empty")).isExisting(), false, "drawn (WebGL works)");
+    assert.ok(await b.execute(() => document.querySelectorAll(".graph-full canvas").length > 0));
+    const radii = await b.execute(() => {
+      const el = document.querySelector(".graph-full .graph-canvas");
+      return el.graphNodes().map((k) => el.nodeRadius(k));
+    });
+    assert.ok(radii.length > 0 && radii.every((r) => r >= 3 && r <= 30), `dots are a readable size, not filling the screen (${radii.map(Math.round)})`);
+    await h.screenshot(join(SHOTS, "graph.png"));
+    await (await b.$("button=Graph")).click();
+    await clickNoteItem("Desktop thought");
+    await waitFor(async () => Number(await b.execute(() => document.querySelector(".graph-local .graph-canvas")?.dataset.nodes ?? 0)) === 2, { message: "the local graph: this note and Second note" });
     await (await b.$("button=← Library")).click();
     await (await b.$(".shelf")).waitForExist({ timeout: 10000 });
   });

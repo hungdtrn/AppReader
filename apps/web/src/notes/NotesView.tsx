@@ -4,8 +4,9 @@
 // same ones. On a phone, the explorer and the note take turns on screen.
 
 import { backlinkContext, createNote, describeNote, loadNotes, NoteGraph, type NoteInfo, type NoteKind, type Vault } from "@appreader/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { GraphView } from "./GraphView";
 import { renderNote, splitNote } from "./markdown";
 
 type Filter = "all" | "note" | "highlight" | "source";
@@ -41,6 +42,8 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
   const [query, setQuery] = useState("");
   const [openPath, setOpenPath] = useState<string | null>(initialPath ?? null);
   const [creating, setCreating] = useState(false);
+  const [showGraph, setShowGraph] = useState(false);
+  const [hideOrphans, setHideOrphans] = useState(true);
 
   const reload = useCallback(async () => setNotes(await loadNotes(vault.fs)), [vault]);
   useEffect(() => {
@@ -63,6 +66,8 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
       .filter((n) => !q || n.title.toLowerCase().includes(q) || n.excerpt.toLowerCase().includes(q) || n.tags.some((t) => t.includes(q.replace(/^#/, ""))))
       .sort((a, b) => b.modified - a.modified || a.title.localeCompare(b.title));
   }, [notes, filter, tag, query]);
+
+  const shownPaths = useMemo(() => new Set(shown.map((n) => n.path)), [shown]);
 
   /** A note changed here: update it in the list without reading the whole vault again. */
   const updated = useCallback(
@@ -89,13 +94,16 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
   );
 
   return (
-    <div className={`notes-view ${openPath ? "has-note" : ""}`}>
+    <div className={`notes-view ${openPath || showGraph ? "has-note" : ""}`}>
       <header className="topbar notes-topbar">
         <button type="button" onClick={onBack}>
           ← Library
         </button>
         <h1 className="notes-heading">Notes</h1>
         <div className="topbar-actions">
+          <button type="button" aria-pressed={showGraph} className={showGraph ? "active" : ""} onClick={() => setShowGraph(!showGraph)}>
+            Graph
+          </button>
           <button type="button" className="primary" onClick={() => setCreating(true)}>
             New note
           </button>
@@ -127,7 +135,10 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
             ) : (
               shown.map((n) => (
                 <li key={n.path}>
-                  <button type="button" className={`note-item ${openPath === n.path ? "active" : ""}`} aria-current={openPath === n.path ? "true" : undefined} onClick={() => setOpenPath(n.path)}>
+                  <button type="button" className={`note-item ${openPath === n.path ? "active" : ""}`} aria-current={openPath === n.path ? "true" : undefined} onClick={() => {
+                      setShowGraph(false);
+                      setOpenPath(n.path);
+                    }}>
                     <span className="note-item-top">
                       <span className="note-item-title">{n.title}</span>
                       <span className={`kind kind-${n.kind}`}>{KIND_LABEL[n.kind]}</span>
@@ -140,7 +151,32 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
           </ul>
         </aside>
 
-        {openPath && graph.byPath.has(openPath) ? (
+        {showGraph ? (
+          <section className="note-pane graph-pane" aria-label="Graph">
+            <div className="graph-toolbar">
+              <button type="button" className="note-back" onClick={() => setShowGraph(false)} aria-label="Back to notes">
+                ←
+              </button>
+              <h2 className="note-title">Graph</h2>
+              <label className="graph-option">
+                <input type="checkbox" checked={hideOrphans} onChange={(e) => setHideOrphans(e.target.checked)} /> Hide notes without links
+              </label>
+            </div>
+            <p className="muted small graph-hint">Shows the notes the list on the left shows. Point at a note to see its links; click it to open it.</p>
+            <GraphView
+              graph={graph}
+              only={shownPaths}
+              hideOrphans={hideOrphans}
+              focus={openPath ?? undefined}
+              label="Graph of notes"
+              className="graph-full"
+              onOpen={(p) => {
+                setShowGraph(false);
+                setOpenPath(p);
+              }}
+            />
+          </section>
+        ) : openPath && graph.byPath.has(openPath) ? (
           <NotePane
             key={openPath}
             vault={vault}
@@ -404,6 +440,29 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
           </p>
         )}
       </section>
+      <LocalGraph graph={graph} path={path} onOpen={onOpen} />
+    </section>
+  );
+}
+
+/** The note and the notes 1 (or 2) links away. */
+function LocalGraph({ graph, path, onOpen }: { graph: NoteGraph; path: string; onOpen: (p: string) => void }) {
+  const [depth, setDepth] = useState(1);
+  const only = useMemo(() => graph.neighbourhood(path, depth), [graph, path, depth]);
+  if (only.size <= 1) return null;
+  return (
+    <section className="local-graph" aria-label="Local graph">
+      <div className="local-graph-head">
+        <h3>Local graph</h3>
+        <div className="notes-filters" role="radiogroup" aria-label="Links away">
+          {[1, 2].map((d) => (
+            <button key={d} type="button" role="radio" aria-checked={depth === d} className={depth === d ? "active" : ""} onClick={() => setDepth(d)}>
+              {d === 1 ? "1 link" : "2 links"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <GraphView graph={graph} only={only} focus={path} label="Local graph" className="graph-local" onOpen={(p) => p !== path && onOpen(p)} />
     </section>
   );
 }
@@ -439,12 +498,23 @@ function LinkEditor({ value, onChange, notes }: { value: string; onChange: (v: s
     const next = el.value.slice(0, query.start) + name + close + after;
     onChange(next);
     setQuery(null);
-    const caret = query.start + name.length + 2;
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(caret, caret);
-    });
+    // Placed when React has written the new text, before anything else is typed.
+    caretAfter.current = query.start + name.length + 2;
   };
+  const caretAfter = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && caretAfter.current !== null) {
+      el.focus();
+      el.setSelectionRange(caretAfter.current, caretAfter.current);
+      caretAfter.current = null;
+    }
+  }, [value]);
+  // Editing starts at the end of the note.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
 
   return (
     <div className="link-editor">

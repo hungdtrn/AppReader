@@ -247,4 +247,15 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.screenshot({ path: join(SHOTS, "phone-notes.png") });
     assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
   });
+  step("P9 the graph fills the phone screen, with a way back to the list", async () => {
+    await page.getByRole("button", { name: "Graph", exact: true }).tap();
+    await page.getByRole("img", { name: /^Graph of notes/ }).waitFor();
+    const { width } = viewport();
+    const g = await box(".graph-full");
+    assert.ok(g.width >= width - 40 && g.height >= 300, `the graph is big enough (${g.width}×${g.height})`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
+    await page.screenshot({ path: join(SHOTS, "phone-graph.png") });
+    await page.locator(".graph-pane .note-back").tap();
+    await page.locator(".notes-list").waitFor();
+  });
 });

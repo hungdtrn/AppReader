@@ -1790,4 +1790,56 @@ describe("web app", { timeout: 720000 }, () => {
     await page.getByRole("button", { name: "← Library" }).click();
     await page.locator(".shelf").waitFor();
   });
+  step("W77 Graph: every linked note is a dot; clicking a dot opens that note", async () => {
+    await page.getByRole("button", { name: "Notes" }).click();
+    await page.locator(".notes-view").waitFor();
+    await page.getByRole("button", { name: "Graph", exact: true }).click();
+    const canvas = page.getByRole("img", { name: /^Graph of notes/ });
+    await canvas.waitFor();
+    await page.waitForFunction(() => Number(document.querySelector(".graph-full .graph-canvas")?.dataset.nodes) > 0);
+    const linked = Number(await canvas.getAttribute("data-nodes"));
+    assert.ok(linked >= 3, `linked notes drawn (${linked})`);
+    assert.ok(Number(await canvas.getAttribute("data-edges")) >= 2, "links drawn");
+    assert.equal(await page.locator(".graph-full canvas").count() > 0, true, "drawn on a canvas (WebGL)");
+    const radii = await page.evaluate(() => {
+      const el = document.querySelector(".graph-full .graph-canvas");
+      return el.graphNodes().map((k) => el.nodeRadius(k));
+    });
+    assert.ok(radii.length > 0 && radii.every((r) => r >= 3 && r <= 30), `dots are a readable size, not filling the screen (${radii.map(Math.round)})`);
+    await page.getByLabel("Hide notes without links").uncheck();
+    await page.waitForFunction((n) => Number(document.querySelector(".graph-full .graph-canvas")?.dataset.nodes) > n, linked);
+    await page.getByLabel("Hide notes without links").check();
+    const at = await page.evaluate(() => {
+      const el = document.querySelector(".graph-full .graph-canvas");
+      const key = el.graphNodes().find((k) => k.includes("Lossy summaries"));
+      return el.nodeAt(key);
+    });
+    assert.ok(at, "the note is in the graph");
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.click(at.x, at.y);
+    await page.locator(".note-pane .note-title", { hasText: "Lossy summaries" }).waitFor();
+    await page.screenshot({ path: join(SHOTS, "graph-open.png") });
+  });
+
+  step("W78 a note's local graph shows its neighbours; 2 links shows more; clicking one opens it", async () => {
+    const local = page.getByRole("img", { name: /^Local graph/ });
+    await local.waitFor();
+    await page.waitForFunction(() => Number(document.querySelector(".graph-local .graph-canvas")?.dataset.nodes) > 1);
+    const one = Number(await local.getAttribute("data-nodes"));
+    await page.getByRole("radiogroup", { name: "Links away" }).getByRole("radio", { name: "2 links" }).click();
+    await page.waitForFunction((n) => Number(document.querySelector(".graph-local .graph-canvas")?.dataset.nodes) >= n, one);
+    const at = await page.evaluate(() => {
+      const el = document.querySelector(".graph-local .graph-canvas");
+      const key = el.graphNodes().find((k) => k.includes("Models are compression"));
+      return el.nodeAt(key);
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.click(at.x, at.y);
+    await page.locator(".note-pane .note-title", { hasText: "Models are compression" }).waitFor();
+    await page.getByRole("button", { name: "Graph", exact: true }).click();
+    await page.screenshot({ path: join(SHOTS, "graph.png") });
+    await page.getByRole("button", { name: "Graph", exact: true }).click();
+    await page.getByRole("button", { name: "← Library" }).click();
+    await page.locator(".shelf").waitFor();
+  });
 });
