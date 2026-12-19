@@ -274,6 +274,11 @@ describe("Android app", { timeout: 600_000 }, () => {
   });
 
   step("A4 long-press selects text and shows AppReader's toolbar (not Android's Copy menu); highlighting creates a note", async () => {
+    // Run again after Android closed the app: the book has to be opened again.
+    if (!bookFrame()) {
+      await page.locator(".book", { hasText: "Maps and Territories" }).first().click();
+      await eventually(async () => /map is not the territory/i.test((await bookFrame()?.textContent("body")) ?? ""), "book text rendered");
+    }
     // Where the word "territory" is on the screen, in device pixels.
     const spot = await bookFrame().evaluate(() => {
       const p = [...document.querySelectorAll("p")].find((el) => /map is not the territory/i.test(el.textContent));

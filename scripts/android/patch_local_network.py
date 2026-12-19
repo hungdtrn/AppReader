@@ -103,8 +103,9 @@ members = '''
     @JavascriptInterface
     fun localNetworkStatus(): String = when {
       Build.VERSION.SDK_INT < 33 -> "granted"
-      localNetworkAsking -> "asking"
+      // Granted counts even if the prompt's answer hasn't come back yet.
       checkSelfPermission(localNetworkPermission) == PackageManager.PERMISSION_GRANTED -> "granted"
+      localNetworkAsking -> "asking"
       else -> "denied"
     }
 
