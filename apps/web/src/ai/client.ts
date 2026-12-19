@@ -4,6 +4,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { ASK_SYSTEM, type AskSource, type AskTurn, WEB_SYSTEM, webSource } from "@appreader/core";
+import { netFetch } from "../platform/net";
 import { type AiSettings, DEFAULT_BASE_URL } from "./settings";
 
 export interface StreamHandlers {
@@ -121,7 +122,7 @@ async function streamOpenAI(settings: AiSettings, turns: AskTurn[], h: StreamHan
   const base = (settings.baseURL || DEFAULT_BASE_URL.openai).replace(/\/+$/, "");
   let res: Response;
   try {
-    res = await fetch(`${base}/chat/completions`, {
+    res = await netFetch(`${base}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

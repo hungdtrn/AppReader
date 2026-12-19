@@ -72,7 +72,7 @@ export class SyncClient {
         headers: { Authorization: `Bearer ${this.opts.token}`, ...(init.headers as Record<string, string>) },
       });
     } catch (e) {
-      throw new SyncTransportError("offline", `Can't reach the sync server (${e instanceof Error ? e.message : String(e)}).`);
+      throw unreachable(this.base, e);
     }
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
@@ -112,7 +112,7 @@ export class SyncClient {
         body: JSON.stringify({ name }),
       });
     } catch (e) {
-      throw new SyncTransportError("offline", `Can't reach the sync server (${e instanceof Error ? e.message : String(e)}).`);
+      throw unreachable(url, e);
     }
     if (res.status === 401) throw new SyncTransportError("auth", "The server doesn't accept that admin key.", 401);
     const body = (await res.json().catch(() => ({}))) as { id?: string; token?: string };
@@ -214,4 +214,20 @@ export class SyncClient {
     }
     throw new SyncTransportError("protocol", `Upload of ${path} failed (${res.status}).`, res.status);
   }
+}
+
+/** "Can't reach…" with what to check, instead of the browser's bare "Failed to fetch". */
+function unreachable(url: string, e: unknown): SyncTransportError {
+  const host = (() => {
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  })();
+  const why = e instanceof Error ? e.message : String(e);
+  return new SyncTransportError(
+    "offline",
+    `Can't reach the sync server at ${host} (${why}). Check that it's running and that this device is on the same network; opening ${url.replace(/\/+$/, "")}/api/info in a browser on this device should show "appreader-sync".`,
+  );
 }

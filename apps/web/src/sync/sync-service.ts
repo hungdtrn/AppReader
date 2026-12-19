@@ -5,6 +5,7 @@
 
 import { ObservedFS, type Vault } from "@appreader/core";
 import { SyncClient, SyncEngine, SyncTransportError, type SyncResult } from "@appreader/core/sync";
+import { netFetch } from "../platform/net";
 
 export interface SyncSettings {
   url: string;
@@ -107,8 +108,8 @@ export class SyncService {
     key = key.trim();
     if (!key) throw new Error("Enter the admin key or a device key.");
     const name = deviceName.trim() || defaultDeviceName();
-    const token = key.startsWith("ar_admin_") ? (await SyncClient.addDevice(url, key, name)).token : key;
-    const client = new SyncClient({ url, token });
+    const token = key.startsWith("ar_admin_") ? (await SyncClient.addDevice(url, key, name, netFetch)).token : key;
+    const client = new SyncClient({ url, token, fetch: netFetch });
     await client.info();
     await client.changes(0, 1); // checks the key
     this.stop();
@@ -128,13 +129,13 @@ export class SyncService {
     if (!this.settings) throw new Error("Not connected to a sync server.");
     let res: Response;
     try {
-      res = await fetch(`${this.settings.url}/api/articles`, {
+      res = await netFetch(`${this.settings.url}/api/articles`, {
         method: "POST",
         headers: { Authorization: `Bearer ${this.settings.token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ url: pageUrl, tags }),
       });
     } catch {
-      throw new Error("Can't reach your sync server.");
+      throw new Error(`Can't reach your sync server at ${new URL(this.settings.url).host}.`);
     }
     const body = (await res.json().catch(() => ({}))) as { title?: string; notePath?: string; duplicate?: boolean; message?: string };
     if (!res.ok) throw new Error(body.message ?? `The sync server answered ${res.status}.`);
@@ -218,7 +219,7 @@ export class SyncService {
 
   private start() {
     if (!this.settings || this.disposed) return;
-    this.client = new SyncClient({ url: this.settings.url, token: this.settings.token });
+    this.client = new SyncClient({ url: this.settings.url, token: this.settings.token, fetch: netFetch });
     this.engine = this.makeEngine(this.client);
     void this.syncNow();
 

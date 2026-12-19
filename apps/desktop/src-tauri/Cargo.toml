@@ -27,3 +27,9 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
+
+[features]
+# Only for automated tests of release builds: lets the test tool inspect the
+# app's web view (release builds normally can't be). Never used for builds
+# people install.
+e2e-inspect = ["tauri/devtools"]

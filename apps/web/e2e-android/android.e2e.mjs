@@ -1,6 +1,6 @@
 // End-to-end tests for the Android app, in an Android emulator.
 //
-// Drives the real APK (a debug build, so its web view can be inspected) the
+// Drives the real APK (in CI a release build with the test-only e2e-inspect feature, so its web view can be inspected) the
 // way a person would: the library, adding a book, reading, highlighting, and
 // syncing with a real sync server running on this machine (the emulator
 // reaches it at 10.0.2.2).
@@ -21,6 +21,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { startSyncServer } from "../../../tests/sync-server/start.mjs";
 import { startFakeWeb } from "../../../tests/fake-web/server.mjs";
+import { startRelay } from "../../../tests/relay/server.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = resolve(here, "../../../tests/fixtures");
@@ -31,6 +32,7 @@ const APK = process.env.APK;
 let androidDevice;
 let page;
 let sync;
+let relay; // records who sends requests to the sync server
 let web; // a stand-in website (v3 read later)
 const problems = [];
 const consoleLog = []; // every console message, printed when a step fails
@@ -213,12 +215,16 @@ before(async () => {
   log(`Playwright sees ${androidDevice.model()}`);
   // Reachable from the emulator as 10.0.2.2.
   sync = await startSyncServer({ host: "0.0.0.0" });
-  log(`sync server at ${sync.url}`);
+  // The app reaches the server through a relay that records who sends each
+  // request (A5 checks they come from the app, not from the web view).
+  relay = await startRelay(sync.url);
+  log(`sync server at ${sync.url}, relay on port ${relay.port}`);
   await launch();
 });
 
 after(async () => {
   await stop().catch(() => {});
+  await relay?.close();
   await sync?.stop();
   await web?.close();
   await androidDevice?.close().catch(() => {});
@@ -274,7 +280,7 @@ describe("Android app", { timeout: 600_000 }, () => {
     await page.getByRole("button", { name: "← Library" }).click();
   });
 
-  const serverUrl = () => sync.url.replace(/\/\/[^:/]+/, "//10.0.2.2");
+  const serverUrl = () => `http://10.0.2.2:${relay.port}`;
 
   step("A5 connects to a sync server over the network and uploads the vault", async () => {
     await page.locator(".sync-chip").click();
@@ -292,6 +298,11 @@ describe("Android app", { timeout: 600_000 }, () => {
     }, "the vault on the server");
     const stored = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith("appreader.sync.")).map(([, v]) => v).join(""));
     assert.ok(!stored.includes(sync.admin), "the admin key isn't stored on the phone");
+    // Sent by the app itself: Android's web view can refuse requests to the
+    // local network (it did on a real phone whose browser reached the server).
+    assert.ok(relay.seen.length > 0, "requests went through the relay");
+    const fromWebView = relay.seen.filter((r) => /; wv\)/.test(r.userAgent));
+    assert.deepEqual(fromWebView, [], `requests sent by the web view (user agents: ${[...new Set(relay.seen.map((r) => r.userAgent))].join(" | ")})`);
   });
 
   step("A6 a note added on the server reaches the phone", async () => {
