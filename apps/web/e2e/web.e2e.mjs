@@ -55,6 +55,17 @@ const readVaultFile = (dir, name) =>
     },
     [dir, name],
   );
+/** Writes a file into the browser-storage vault, as another app (or sync) would. */
+const writeVaultFile = (dir, name, text) =>
+  page.evaluate(
+    async ([d, n, t]) => {
+      const root = await navigator.storage.getDirectory();
+      const w = await (await (await root.getDirectoryHandle(d, { create: true })).getFileHandle(n, { create: true })).createWritable();
+      await w.write(t);
+      await w.close();
+    },
+    [dir, name, text],
+  );
 const vaultList = (dir) =>
   page.evaluate(async (d) => {
     const out = [];
@@ -1656,5 +1667,127 @@ describe("web app", { timeout: 720000 }, () => {
     await backToLibrary();
     const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*(401|404)/.test(p));
     assert.deepEqual(unexpected, []);
+  });
+
+  // ---------- Notes view ----------
+  const notesList = () => page.locator(".notes-list .note-item");
+  const openNotes = async () => {
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
+    await page.locator(".notes-view").waitFor();
+    await notesList().first().waitFor();
+  };
+
+  step("W70 Notes lists highlights and book notes; the filters narrow the list", async () => {
+    await openNotes();
+    const all = await notesList().count();
+    await page.getByRole("radio", { name: "Highlights" }).click();
+    const highlights = await page.locator(".notes-list .kind-highlight").count();
+    assert.ok(highlights > 0, "highlights are listed");
+    assert.equal(await notesList().count(), highlights, "only highlights");
+    await page.getByRole("radio", { name: "Books & pages" }).click();
+    assert.ok((await page.locator(".notes-list .kind-book").count()) > 0, "book notes are listed");
+    assert.equal(await page.locator(".notes-list .kind-highlight").count(), 0);
+    await page.getByRole("radio", { name: "All" }).click();
+    assert.equal(await notesList().count(), all);
+    await page.screenshot({ path: join(SHOTS, "notes-list.png") });
+  });
+
+  step("W71 New note: a file named after its title; [[ suggests notes; the link opens the note, which lists it under Linked from", async () => {
+    await page.getByRole("button", { name: "New note" }).click();
+    const dialog = page.getByRole("dialog", { name: "New note" });
+    await dialog.getByLabel("Title").fill("Models are compression");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await page.locator(".note-title", { hasText: "Models are compression" }).waitFor();
+    assert.ok((await vaultList("notes")).includes("Models are compression.md"));
+
+    // A target to link to: the first book note.
+    await page.getByRole("radio", { name: "Books & pages" }).click();
+    const bookTitle = (await page.locator(".notes-list .note-item-title").first().textContent()).trim();
+    await page.getByRole("radio", { name: "All" }).click();
+    await page.locator(".notes-list .note-item", { hasText: "Models are compression" }).click();
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = page.getByLabel("Note text");
+    await editor.press("End");
+    await editor.pressSequentially("\nEvery map leaves things out, see [[" + bookTitle.slice(0, 4));
+    const option = page.getByRole("listbox", { name: "Link to a note" }).getByRole("option").first();
+    await option.waitFor();
+    await editor.press("Enter");
+    await editor.pressSequentially(" for the idea. #compression");
+    await page.locator(".save-state.saved").waitFor({ timeout: 5000 });
+    const text = await vaultFile("notes", "Models are compression.md");
+    assert.match(text, /^---\nid: n_/, "frontmatter kept");
+    assert.match(text, /see \[\[[^\]]+\]\] for the idea\. #compression/);
+    await page.getByRole("button", { name: "Done" }).click();
+
+    const link = page.locator(".note-body a.wikilink").first();
+    await link.waitFor();
+    assert.ok(!(await link.getAttribute("class")).includes("missing"), "the link points to an existing note");
+    await page.screenshot({ path: join(SHOTS, "notes-note.png") });
+    await link.click();
+    const backlinks = page.getByRole("region", { name: "Backlinks" });
+    await backlinks.getByRole("button", { name: "Models are compression" }).waitFor();
+    assert.match(await backlinks.textContent(), /Every map leaves things out/);
+    await backlinks.getByRole("button", { name: "Models are compression" }).click();
+    await page.locator(".note-title", { hasText: "Models are compression" }).waitFor();
+  });
+
+  step("W72 a [[link]] to a note that doesn't exist yet shows as missing; clicking it makes the note", async () => {
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const editor = page.getByLabel("Note text");
+    await editor.press("Control+End");
+    await editor.pressSequentially("\nAlso [[Lossy summaries]]");
+    await page.getByRole("button", { name: "Done" }).click();
+    const missing = page.locator(".note-body a.wikilink.missing", { hasText: "Lossy summaries" });
+    await missing.waitFor();
+    await missing.click();
+    await page.locator(".note-title", { hasText: "Lossy summaries" }).waitFor();
+    assert.ok((await vaultList("notes")).includes("Lossy summaries.md"));
+    await page.getByRole("region", { name: "Backlinks" }).getByRole("button", { name: "Models are compression" }).waitFor();
+  });
+
+  step("W73 #tags become filters", async () => {
+    const tagButton = page.locator(".notes-tags button", { hasText: "#compression" });
+    await tagButton.waitFor();
+    await tagButton.click();
+    assert.equal(await notesList().count(), 1);
+    assert.match(await notesList().first().textContent(), /Models are compression/);
+    await tagButton.click();
+    assert.ok((await notesList().count()) > 1);
+  });
+
+  step("W74 a highlight's note: Open in book opens the book at it; closing the book comes back to Notes", async () => {
+    await page.getByRole("radio", { name: "Highlights" }).click();
+    await notesList().first().click();
+    await page.getByRole("button", { name: "Open in book" }).click();
+    await page.locator(".reader-status").waitFor({ state: "detached", timeout: 30000 });
+    await page.locator(".book-view").waitFor();
+    await page.getByRole("button", { name: "← Notes" }).click();
+    await page.locator(".notes-view").waitFor();
+    await page.getByRole("radio", { name: "All" }).click();
+  });
+
+  step("W75 nothing in a note can run scripts (the note is shown as safe HTML)", async () => {
+    await writeVaultFile("notes", "Sneaky.md", '# Sneaky\n\n<img src=x onerror="window.notesHacked=1"><script>window.notesHacked=2</script>\n\n[click](javascript:window.notesHacked=3)\n');
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.locator(".notes-list .note-item", { hasText: "Sneaky" }).click();
+    await page.locator(".note-title", { hasText: "Sneaky" }).waitFor();
+    await page.locator(".note-body a", { hasText: "click" }).click().catch(() => {});
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => window.notesHacked), undefined);
+    assert.equal(await page.locator(".note-body script, .note-body [onerror]").count(), 0);
+    assert.equal(await page.locator('.note-body a[href^="javascript"]').count(), 0);
+  });
+
+  step("W76 a note changed by another app (e.g. Obsidian) shows the change when the window comes back", async () => {
+    const before = await vaultFile("notes", "Lossy summaries.md");
+    await writeVaultFile("notes", "Lossy summaries.md", before.replace(/\n*$/, "\n\nWritten in Obsidian, links to [[Models are compression]].\n"));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.locator(".notes-list .note-item", { hasText: "Lossy summaries" }).click();
+    await page.locator(".note-body", { hasText: "Written in Obsidian" }).waitFor();
+    await page.locator(".notes-list .note-item", { hasText: "Models are compression" }).click();
+    await page.getByRole("region", { name: "Backlinks" }).getByRole("button", { name: "Lossy summaries" }).waitFor();
+    await page.getByRole("button", { name: "← Library" }).click();
+    await page.locator(".shelf").waitFor();
   });
 });

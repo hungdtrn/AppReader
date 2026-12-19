@@ -22,6 +22,8 @@ interface Props {
   doc: Document;
   /** Called with the latest version of the document (progress saved). */
   onClose: (doc: Document) => void;
+  /** Where closing goes back to ("Library" or "Notes"). */
+  closeLabel?: string;
   sync?: SyncService | null;
   search: SearchService;
   /** Open at this location instead of where you left off (a CFI, or "page:N" for PDFs). */
@@ -68,7 +70,7 @@ function isTyping(e: KeyboardEvent): boolean {
   return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
 
-export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, sync }: Props) {
+export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, sync, closeLabel = "Library" }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<FoliateView | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -849,8 +851,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
   return (
     <div className={`reader${panelOpen ? " with-panel" : ""}${focusMode ? " focus" : ""}`}>
       <header className="reader-bar">
-        <button type="button" onClick={() => void close()} title="Back to library">
-          ← Library
+        <button type="button" onClick={() => void close()} title={`Back to ${closeLabel.toLowerCase()}`}>
+          ← {closeLabel}
         </button>
         <div className="reader-title">
           <span className="book-title">{doc.title}</span>

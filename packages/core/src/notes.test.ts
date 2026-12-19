@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { MemoryFS } from "./memory-fs";
+import { NoteGraph, backlinkContext, bodyTags, createNote, describeNote, loadNotes } from "./notes";
+import { Vault } from "./vault";
+
+async function vaultWith(files: Record<string, string>) {
+  const fs = new MemoryFS();
+  await Vault.open(fs);
+  for (const [path, text] of Object.entries(files)) {
+    const dir = path.split("/").slice(0, -1).join("/");
+    if (dir) await fs.mkdir(dir);
+    await fs.writeText(path, text);
+  }
+  return fs;
+}
+
+describe("notes", () => {
+  it("N1 reads kind, title, tags, links and an excerpt", () => {
+    const h = describeNote(
+      "notes/2026-12-19 the map.md",
+      "---\nid: n_1\ntype: highlight\ndocument: d_1\ntags: [maps, Epistemology]\n---\n> the map is not the territory\n\nSee [[Models]] and [[Ch2|chapter two]]. #thinking\n\n## Related\n\n- [[Compression]]: extends this\n",
+    );
+    expect(h.kind).toBe("highlight");
+    expect(h.documentId).toBe("d_1");
+    expect(h.title).toBe("2026-12-19 the map");
+    expect(h.tags).toEqual(["maps", "epistemology", "thinking"]);
+    expect(h.links).toEqual(["Models", "Ch2", "Compression"]);
+    expect(h.excerpt).toBe("the map is not the territory");
+
+    const book = describeNote("books/Maps.md", "---\nid: d_1\ntype: document\nformat: epub\ntitle: Maps and Territories\n---\n\n# Maps\n\n![[2026-12-19 the map]]\n");
+    expect(book.kind).toBe("book");
+    expect(book.title).toBe("Maps and Territories");
+    expect(book.documentId).toBe("d_1");
+    expect(book.links).toEqual(["2026-12-19 the map"]);
+
+    expect(describeNote("books/Page.md", "---\ntype: document\nformat: html\n---\n").kind).toBe("article");
+    expect(describeNote("ideas/Mine.md", "# My idea\n\ntext").title).toBe("My idea");
+  });
+
+  it("N2 #tags: not inside code, links or headings", () => {
+    expect(bodyTags("# Heading\n\nA #tag and #nested/tag, `#code`, [[Note#section]], [a](#x) #123 and #việt")).toEqual(["tag", "nested/tag", "việt"]);
+  });
+
+  it("N3 loads notes from the whole vault and book notes, not documents/ or hidden folders", async () => {
+    const fs = await vaultWith({
+      "notes/A.md": "# A\n[[B]]",
+      "ideas/B.md": "# B",
+      "books/Book.md": "---\ntype: document\nformat: epub\ntitle: Book\n---\n",
+      ".obsidian/x.md": "hidden",
+      "documents/readme.md": "not a note",
+    });
+    const paths = (await loadNotes(fs)).map((n) => n.path).sort();
+    expect(paths).toEqual(["books/Book.md", "ideas/B.md", "notes/A.md"]);
+  });
+
+  it("N4 resolves links like Obsidian: by name, case ignored, with folders or .md; backlinks and unresolved", async () => {
+    const fs = await vaultWith({
+      "notes/A.md": "[[b]] [[ideas/B]] [[C.md]] [[Missing]] [[A]]",
+      "ideas/B.md": "back to [[A]]",
+      "notes/C.md": "nothing",
+    });
+    const g = new NoteGraph(await loadNotes(fs));
+    expect(g.outgoing("notes/A.md")).toEqual(["ideas/B.md", "notes/C.md"]);
+    expect(g.unresolved("notes/A.md")).toEqual(["Missing"]);
+    expect(g.backlinkPaths("notes/A.md")).toEqual(["ideas/B.md"]);
+    expect(g.backlinkPaths("ideas/B.md")).toEqual(["notes/A.md"]);
+    expect(g.backlinkPaths("notes/C.md")).toEqual(["notes/A.md"]);
+    // A↔B counted once.
+    expect(g.edges().length).toBe(2);
+  });
+
+  it("N5 a name in two folders: the shorter path wins, as in Obsidian", async () => {
+    const fs = await vaultWith({ "Idea.md": "top", "deep/folder/Idea.md": "deep", "notes/L.md": "[[Idea]]" });
+    const g = new NoteGraph(await loadNotes(fs));
+    expect(g.resolve("Idea")).toBe("Idea.md");
+    expect(g.resolve("deep/folder/Idea")).toBe("deep/folder/Idea.md");
+  });
+
+  it("N6 neighbourhood for the local graph, and tag counts", async () => {
+    const fs = await vaultWith({
+      "notes/A.md": "[[B]] #x",
+      "notes/B.md": "[[C]] #x #y",
+      "notes/C.md": "[[D]]",
+      "notes/D.md": "",
+    });
+    const g = new NoteGraph(await loadNotes(fs));
+    expect([...g.neighbourhood("notes/A.md", 1)].sort()).toEqual(["notes/A.md", "notes/B.md"]);
+    expect([...g.neighbourhood("notes/A.md", 2)].sort()).toEqual(["notes/A.md", "notes/B.md", "notes/C.md"]);
+    expect(g.tags()).toEqual([
+      { tag: "x", count: 2 },
+      { tag: "y", count: 1 },
+    ]);
+  });
+
+  it("N7 backlink context: the lines that link here", async () => {
+    const fs = await vaultWith({ "notes/A.md": "", "notes/B.md": "---\ntype: note\n---\nIntro\n- extends [[a|A]] nicely\n- other [[C]]\n> quoting [[A#part]]\n" });
+    const g = new NoteGraph(await loadNotes(fs));
+    expect(backlinkContext(await fs.readText("notes/B.md"), g, "notes/A.md")).toEqual(["extends [[a|A]] nicely", "quoting [[A#part]]"]);
+  });
+
+  it("N8 a new note: file named after the title, never overwriting, readable title", async () => {
+    const fs = await vaultWith({});
+    const a = await createNote(fs, "Bản đồ: lãnh thổ?");
+    const b = await createNote(fs, "Bản đồ: lãnh thổ?", "body text");
+    expect(a).toBe("notes/Bản đồ lãnh thổ.md");
+    expect(b).toBe("notes/Bản đồ lãnh thổ (2).md");
+    const n = describeNote(b, await fs.readText(b));
+    expect(n.kind).toBe("note");
+    expect(n.title).toBe("Bản đồ: lãnh thổ?");
+    expect(n.excerpt).toBe("body text");
+  });
+  it("N9 the excerpt is plain text: no link or picture syntax", () => {
+    const n = describeNote("books/Maps.md", "---\ntype: document\n---\n# Maps\n\n[Original](https://x.example/a) · The Cartographer ![pic](a.png)\n", 0);
+    expect(n.excerpt).toBe("Original · The Cartographer");
+  });
+});

@@ -9,6 +9,7 @@ import type { SyncService } from "./sync/sync-service";
 interface Props {
   vault: Vault;
   onSwitchVault: () => void;
+  onOpenNotes: () => void;
   onOpenDocument: (doc: Document) => void;
   /** Called after the library changed (books added or found), so search can index them. */
   onChanged?: () => void;
@@ -36,7 +37,7 @@ function inView(d: Document, view: View): boolean {
   return true;
 }
 
-export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync, synced }: Props) {
+export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onChanged, sync, synced }: Props) {
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -155,6 +156,9 @@ export function Library({ vault, onSwitchVault, onOpenDocument, onChanged, sync,
         </div>
         <div className="topbar-actions">
           {sync && <SyncControl service={sync} />}
+          <button type="button" onClick={onOpenNotes}>
+            Notes
+          </button>
           <button type="button" onClick={() => setAddingLink(true)}>
             Add link
           </button>

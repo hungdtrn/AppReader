@@ -2,6 +2,7 @@ import type { Document, Vault } from "@appreader/core";
 import { useCallback, useEffect, useState } from "react";
 import { createSearchService, type SearchService } from "./search/search-service";
 import { Library } from "./Library";
+import { NotesView } from "./notes/NotesView";
 import { forgetVault, type RestoreResult, restoreVault } from "./platform/platform";
 import { Reader } from "./reader/Reader";
 import { SyncService } from "./sync/sync-service";
@@ -11,6 +12,8 @@ export function App() {
   const [vault, setVault] = useState<Vault | null>(null);
   const [restore, setRestore] = useState<RestoreResult | null>(null);
   const [reading, setReading] = useState<{ doc: Document; at?: string } | null>(null);
+  /** The notes view instead of the library (it stays where it was while a book is open from it). */
+  const [notes, setNotes] = useState(false);
   const [search, setSearch] = useState<SearchService | null>(null);
   const [sync, setSync] = useState<SyncService | null>(null);
   /** Bumped when sync changed files here, so the library looks again. */
@@ -70,7 +73,23 @@ export function App() {
         startAt={reading.at}
         search={search}
         sync={sync}
+        closeLabel={notes ? "Notes" : "Library"}
         onClose={() => setReading(null)}
+        onOpenDocument={async (id, at) => {
+          const doc = (await vault.listDocuments()).find((d) => d.id === id);
+          if (doc) setReading({ doc, at });
+        }}
+      />
+    );
+  }
+
+  if (notes) {
+    return (
+      <NotesView
+        vault={vault}
+        synced={synced}
+        onBack={() => setNotes(false)}
+        onChanged={onLibraryChanged}
         onOpenDocument={async (id, at) => {
           const doc = (await vault.listDocuments()).find((d) => d.id === id);
           if (doc) setReading({ doc, at });
@@ -81,6 +100,7 @@ export function App() {
 
   return (
     <Library
+      onOpenNotes={() => setNotes(true)}
       vault={vault}
       sync={sync}
       synced={synced}
@@ -90,6 +110,7 @@ export function App() {
         await forgetVault();
         setRestore({ status: "none" });
         setReading(null);
+        setNotes(false);
         setVault(null);
       }}
     />

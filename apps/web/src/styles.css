@@ -1213,3 +1213,68 @@ button.danger { color: #b42318; }
 
 .page-turn.left { grid-column: 1; grid-row: 1; }
 .page-turn.right { grid-column: 3; grid-row: 1; }
+
+/* ---------- Notes view (explorer | note | backlinks) ---------- */
+.notes-view { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.notes-heading { font-size: 18px; margin: 0; }
+.notes-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 320px) 1fr; }
+.notes-explorer { border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; padding: 14px; min-height: 0; overflow: hidden; background: var(--surface); }
+.notes-search { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.notes-filters, .notes-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.notes-filters button, .notes-tags button { padding: 3px 10px; border-radius: 999px; font-size: 13px; }
+.notes-filters button.active, .notes-tags button.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.notes-tags { max-height: 76px; overflow: auto; }
+.notes-tags .count { opacity: 0.7; font-size: 11px; }
+.notes-list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; min-height: 0; }
+.notes-empty { color: var(--muted); padding: 12px 4px; font-size: 14px; }
+.note-item { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; border: 0; border-radius: 8px; padding: 9px 10px; background: transparent; }
+.note-item:hover:not(:disabled) { background: var(--bg); }
+.note-item.active { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.note-item-top { display: flex; align-items: center; gap: 8px; }
+.note-item-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-item-excerpt { color: var(--muted); font-size: 13px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.kind.kind-book, .kind.kind-article { background: #e8f3ea; border-color: #9fcca8; color: #24502d; }
+
+.note-pane { min-width: 0; min-height: 0; overflow: auto; padding: 18px 28px 40px; }
+.note-pane-empty { display: grid; place-items: center; color: var(--muted); }
+.note-toolbar { display: flex; align-items: center; gap: 10px; position: sticky; top: -18px; padding: 10px 0; background: var(--bg); z-index: 1; }
+.note-title { flex: 1; min-width: 0; margin: 0; font-size: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+.note-back { display: none; }
+.save-state { font-size: 12px; color: var(--muted); }
+.save-state.error { color: var(--danger); }
+.note-tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
+.note-tags .tag { font-size: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); padding: 1px 8px; border-radius: 999px; }
+.note-body { max-width: 72ch; line-height: 1.65; font-size: 16px; }
+.note-body blockquote { margin: 0 0 1em; padding: 6px 14px; border-left: 3px solid var(--highlight); background: color-mix(in srgb, var(--highlight) 14%, transparent); border-radius: 0 6px 6px 0; }
+.note-body h1 { font-size: 1.5em; }
+.note-body h2 { font-size: 1.15em; margin-top: 1.4em; color: var(--muted); }
+.note-body a.wikilink { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+.note-body a.wikilink.missing { color: var(--muted); border-bottom-style: dashed; }
+.note-body a.wikilink.embed { display: inline-block; margin: 2px 0; }
+.note-body pre { overflow: auto; background: var(--surface); padding: 10px; border-radius: 6px; border: 1px solid var(--border); }
+.note-body img { max-width: 100%; }
+.link-editor { position: relative; max-width: 72ch; }
+.note-editor { width: 100%; box-sizing: border-box; min-height: 50vh; padding: 12px; font: 15px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+.link-suggestions { list-style: none; margin: 4px 0 0; padding: 4px; position: absolute; left: 0; right: 0; top: 100%; z-index: 5; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); max-height: 260px; overflow: auto; }
+.link-suggestions button { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: 6px; }
+.link-suggestions .kind { margin-left: auto; }
+.link-suggestions button.active { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.backlinks { max-width: 72ch; margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); }
+.backlinks h3 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 10px; }
+.backlinks .count { font-weight: normal; }
+.backlinks ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.backlink-line { color: var(--muted); font-size: 14px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.unresolved { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+
+@media (max-width: 700px) {
+  .notes-body { grid-template-columns: 1fr; }
+  .notes-explorer { border-right: 0; }
+  .notes-view.has-note .notes-explorer { display: none; }
+  .notes-view:not(.has-note) .note-pane { display: none; }
+  .note-back { display: inline-flex; }
+  .note-pane { padding: 8px 14px 32px; }
+  .note-title { font-size: 18px; }
+  .note-toolbar { flex-wrap: wrap; top: -8px; }
+  .notes-topbar .notes-heading { display: none; }
+}

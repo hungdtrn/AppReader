@@ -225,4 +225,26 @@ describe("phone layout", { timeout: 180000 }, () => {
     assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
     assert.equal(await frame.locator("[onerror], script").count(), 0);
   });
+  step("P8 the notes view fits a phone: the list, then one note full width with a way back", async () => {
+    await page.getByRole("button", { name: "← Library" }).tap();
+    await page.locator(".shelf").waitFor();
+    await page.getByRole("button", { name: "Notes" }).tap();
+    await page.locator(".notes-view").waitFor();
+    const { width, height } = viewport();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
+    await page.getByRole("button", { name: "New note" }).tap();
+    await page.getByLabel("Title").fill("Phone thought");
+    await page.getByRole("button", { name: "Create" }).tap();
+    await page.locator(".note-pane .note-title", { hasText: "Phone thought" }).waitFor();
+    const pane = await box(".note-pane");
+    assert.ok(pane.x >= 0 && pane.width >= width - 2, `the note is full width (${pane.width} of ${width})`);
+    const back = await box(".note-back");
+    assert.ok(back.y >= 0 && back.y + back.height <= height, "the back arrow is on screen");
+    await page.locator(".note-back").tap();
+    await page.locator(".notes-list .note-item", { hasText: "Phone thought" }).waitFor();
+    const list = await box(".notes-list");
+    assert.ok(list.x >= 0 && list.x + list.width <= width, "the list fits");
+    await page.screenshot({ path: join(SHOTS, "phone-notes.png") });
+    assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
+  });
 });
