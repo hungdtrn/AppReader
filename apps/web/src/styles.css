@@ -1416,3 +1416,14 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   color: var(--muted);
   cursor: pointer;
 }
+
+/* Round 3 leftovers. */
+.backlinks li > button.link { padding-left: 0; padding-right: 0; text-align: left; }
+@media (max-width: 700px) {
+  /* The title gets its own full-width row under ←, the kind and the actions. */
+  .note-toolbar .note-title { order: 10; flex-basis: 100%; }
+  .note-toolbar .note-toolbar-actions { margin-left: auto; }
+}
+@media (pointer: coarse) {
+  .lookup-popup button[aria-label="Close"] { min-width: 40px; min-height: 40px; }
+}
