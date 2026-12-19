@@ -42,6 +42,7 @@ export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onC
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [addingLink, setAddingLink] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [view, setViewState] = useState<View>(() => (VIEWS.some((v) => v.id === localStorage.getItem(VIEW_KEY)) ? (localStorage.getItem(VIEW_KEY) as View) : "all"));
   const setView = (v: View) => {
     setViewState(v);
@@ -159,17 +160,23 @@ export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onC
           <button type="button" onClick={onOpenNotes}>
             Notes
           </button>
-          <button type="button" onClick={() => setAddingLink(true)}>
-            Add link
+          {/* On a phone these go under ⋯ so the header fits. */}
+          <button type="button" className="more-toggle" aria-label="More" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+            ⋯
           </button>
-          <button type="button" className="primary" onClick={() => fileInput.current?.click()}>
-            Add books
-          </button>
-          {!isMobileApp && (
-            <button type="button" onClick={onSwitchVault}>
-              Switch vault
+          <div className={`topbar-more${moreOpen ? " open" : ""}`} onClick={() => setMoreOpen(false)}>
+            <button type="button" onClick={() => setAddingLink(true)}>
+              Add link
             </button>
-          )}
+            <button type="button" className="primary" onClick={() => fileInput.current?.click()}>
+              Add books
+            </button>
+            {!isMobileApp && (
+              <button type="button" onClick={onSwitchVault}>
+                Switch vault
+              </button>
+            )}
+          </div>
         </div>
         <input
           ref={fileInput}

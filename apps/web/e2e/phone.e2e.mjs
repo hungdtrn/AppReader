@@ -102,11 +102,20 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.locator(".book", { hasText: "Thinking Test PDF" }).waitFor();
     const { width } = viewport();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
-    for (const name of ["Sync", "Add link", "Add books"]) {
-      const b = await page.getByRole("button", { name }).first().boundingBox();
-      assert.ok(b && b.x >= 0 && b.x + b.width <= width, `${name} is on screen`);
-      assert.ok(b.height >= 40, `${name} is big enough to tap (${b.height}px)`);
-    }
+    const onScreen = async (names) => {
+      for (const name of names) {
+        const b = await page.getByRole("button", { name, exact: true }).first().boundingBox();
+        assert.ok(b && b.x >= 0 && b.x + b.width <= width, `${name} is on screen`);
+        assert.ok(b.height >= 43.5, `${name} is big enough to tap (${b.height}px)`);
+      }
+    };
+    await onScreen(["Notes", "More"]);
+    assert.ok((await page.locator(".sync-chip").boundingBox()).x + 1 <= width, "Sync is on screen");
+    // The rest are under ⋯.
+    await page.getByRole("button", { name: "More" }).tap();
+    await onScreen(["Add link", "Add books", "Switch vault"]);
+    await page.screenshot({ path: join(SHOTS, "phone-library-more.png") });
+    await page.getByRole("button", { name: "More" }).tap();
   });
 
   step("P2 a book opens full width; a swipe turns the page", async () => {
@@ -225,6 +234,7 @@ describe("phone layout", { timeout: 180000 }, () => {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");
     const views = await box(".shelf-views");
     assert.ok(views.x >= 0 && views.x + views.width <= width, "the views fit");
+    await page.getByRole("button", { name: "More" }).tap(); // on a phone, Add link is under ⋯
     await page.getByRole("button", { name: "Add link" }).tap();
     const d = await box(".add-link");
     assert.ok(d.x >= 0 && d.x + d.width <= width && d.y >= 0 && d.y + d.height <= height, "Add link fits the screen");
@@ -244,7 +254,7 @@ describe("phone layout", { timeout: 180000 }, () => {
   step("P8 the notes view fits a phone: the list, then one note full width with a way back", async () => {
     await page.getByRole("button", { name: "← Library" }).tap();
     await page.locator(".shelf").waitFor();
-    await page.getByRole("button", { name: "Notes" }).tap();
+    await page.getByRole("button", { name: "Notes", exact: true }).tap();
     await page.locator(".notes-view").waitFor();
     const { width, height } = viewport();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, "no sideways scrolling");

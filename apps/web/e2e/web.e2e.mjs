@@ -1671,6 +1671,9 @@ describe("web app", { timeout: 720000 }, () => {
 
   // ---------- Notes view ----------
   const notesList = () => page.locator(".notes-list .note-item");
+  // A list item by its exact title: other notes can mention the title in their excerpt.
+  const noteItem = (title) =>
+    page.locator(".notes-list .note-item").filter({ has: page.locator(".note-item-title", { hasText: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
   const openNotes = async () => {
     await page.getByRole("button", { name: "Notes", exact: true }).click();
     await page.locator(".notes-view").waitFor();
@@ -1704,7 +1707,7 @@ describe("web app", { timeout: 720000 }, () => {
     await page.getByRole("radio", { name: "Books & pages" }).click();
     const bookTitle = (await page.locator(".notes-list .note-item-title").first().textContent()).trim();
     await page.getByRole("radio", { name: "All" }).click();
-    await page.locator(".notes-list .note-item", { hasText: "Models are compression" }).click();
+    await noteItem("Models are compression").click();
 
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const editor = page.getByLabel("Note text");
@@ -1770,7 +1773,7 @@ describe("web app", { timeout: 720000 }, () => {
   step("W75 nothing in a note can run scripts (the note is shown as safe HTML)", async () => {
     await writeVaultFile("notes", "Sneaky.md", '# Sneaky\n\n<img src=x onerror="window.notesHacked=1"><script>window.notesHacked=2</script>\n\n[click](javascript:window.notesHacked=3)\n');
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.locator(".notes-list .note-item", { hasText: "Sneaky" }).click();
+    await noteItem("Sneaky").click();
     await page.locator(".note-title", { hasText: "Sneaky" }).waitFor();
     await page.locator(".note-body a", { hasText: "click" }).click().catch(() => {});
     await page.waitForTimeout(300);
@@ -1783,15 +1786,15 @@ describe("web app", { timeout: 720000 }, () => {
     const before = await vaultFile("notes", "Lossy summaries.md");
     await writeVaultFile("notes", "Lossy summaries.md", before.replace(/\n*$/, "\n\nWritten in Obsidian, links to [[Models are compression]].\n"));
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.locator(".notes-list .note-item", { hasText: "Lossy summaries" }).click();
+    await noteItem("Lossy summaries").click();
     await page.locator(".note-body", { hasText: "Written in Obsidian" }).waitFor();
-    await page.locator(".notes-list .note-item", { hasText: "Models are compression" }).click();
+    await noteItem("Models are compression").click();
     await page.getByRole("region", { name: "Backlinks" }).getByRole("button", { name: "Lossy summaries" }).waitFor();
     await page.getByRole("button", { name: "← Library" }).click();
     await page.locator(".shelf").waitFor();
   });
   step("W77 Graph: every linked note is a dot; clicking a dot opens that note", async () => {
-    await page.getByRole("button", { name: "Notes" }).click();
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
     await page.locator(".notes-view").waitFor();
     // Notes opens on the graph (as in Obsidian), showing every note, linked or not.
     assert.equal(await page.getByRole("button", { name: "Graph", exact: true }).getAttribute("aria-pressed"), "true", "the graph is shown first");

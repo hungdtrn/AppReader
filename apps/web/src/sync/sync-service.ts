@@ -15,7 +15,7 @@ const SYNC_LOG: string[] = [];
 function syncLog(event: string) {
   const t = new Date();
   SYNC_LOG.push(`${t.toTimeString().slice(0, 8)}.${String(t.getMilliseconds()).padStart(3, "0")} ${event}`);
-  if (SYNC_LOG.length > 60) SYNC_LOG.splice(0, SYNC_LOG.length - 60);
+  if (SYNC_LOG.length > 200) SYNC_LOG.splice(0, SYNC_LOG.length - 200);
 }
 import { netFetch } from "../platform/net";
 
@@ -228,6 +228,7 @@ export class SyncService {
       // One sync at a time, across browser tabs too (E7).
       lock: locks ? (fn) => locks.request(name, fn) as Promise<Awaited<ReturnType<typeof fn>>> : undefined,
       fileLock: (path, fn) => this.vault.withFile(path, fn),
+      log: syncLog,
     });
   }
 

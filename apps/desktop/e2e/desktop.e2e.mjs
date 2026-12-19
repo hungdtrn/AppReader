@@ -784,8 +784,19 @@ describe("desktop app", { timeout: 780000 }, () => {
   });
 
   step("D34 a web link in the book opens in the panel's browser view, not the system browser", async () => {
-    await clickElement("#web");
-    await waitFor(async () => (await webState())?.visible && (await webState()).url.startsWith("https://example.org/maps"), { message: "web link in the panel" });
+    // The click sometimes lands while the page is still settling after the
+    // previous step; click again rather than wait out the whole timeout.
+    const opened = async () => (await webState())?.visible && (await webState()).url.startsWith("https://example.org/maps");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await clickElement("#web");
+      try {
+        await waitFor(opened, { timeout: 5000, message: "web link in the panel" });
+        break;
+      } catch (e) {
+        if (attempt === 2) throw e;
+        await b.pause(500);
+      }
+    }
     await viewOverArea();
     assert.match(await text(".reader-title"), /Chapter 1: Notes/, "the book stays open");
     await b.keys(["Control", "\\"]);

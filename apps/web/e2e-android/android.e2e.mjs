@@ -375,6 +375,7 @@ describe("Android app", { timeout: 600_000 }, () => {
 
   step("A8 Add link on the phone: the server saves the page, it syncs back, and it reads full width", async () => {
     web = await startFakeWeb(); // on this machine: the sync server downloads from it
+    await page.getByRole("button", { name: "More" }).click(); // on a phone, Add link is under ⋯
     await page.getByRole("button", { name: "Add link" }).click();
     const dialog = page.getByRole("dialog", { name: "Add link" });
     await dialog.getByLabel("Web address").fill(`${web.url}/articles/maps`);

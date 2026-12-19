@@ -67,6 +67,8 @@ export interface SyncEngineOptions {
    * the middle of the app saving the same note (E6).
    */
   fileLock?: <T>(path: string, fn: () => Promise<T>) => Promise<T>;
+  /** Steps of each run, for diagnosing a sync that stops part way. */
+  log?: (event: string) => void;
 }
 
 const STATE_DIR = ".appreader/sync";
@@ -115,16 +117,28 @@ export class SyncEngine {
   private readonly now: () => Date;
   private readonly massLimit: number;
   private readonly fileLock: <T>(path: string, fn: () => Promise<T>) => Promise<T>;
+  private readonly log: (event: string) => void;
 
   constructor(
     private readonly fs: VaultFS,
     private readonly client: SyncClient,
     opts: SyncEngineOptions = {},
   ) {
-    this.fileLock = opts.fileLock ?? ((_p, fn) => fn());
+    const fileLock = opts.fileLock ?? ((_p, fn) => fn());
+    const log = opts.log;
+    this.fileLock = log
+      ? (path, fn) => {
+          log(`waiting for ${path}`);
+          return fileLock(path, () => {
+            log(`writing ${path}`);
+            return fn();
+          });
+        }
+      : fileLock;
     this.lock = opts.lock ?? ((fn) => fn());
     this.now = opts.now ?? (() => new Date());
     this.massLimit = opts.massDeleteLimit ?? 200;
+    this.log = opts.log ?? (() => {});
   }
 
   /**
@@ -145,7 +159,8 @@ export class SyncEngine {
         this.again = false;
         const confirm = this.confirmNext;
         this.confirmNext = false;
-        result = await this.lock(() => new Run(this.fs, this.client, this.now, this.massLimit, confirm, () => (this.again = true), this.fileLock).execute());
+        this.log("waiting for the sync lock");
+        result = await this.lock(() => new Run(this.fs, this.client, this.now, this.massLimit, confirm, () => (this.again = true), this.fileLock, this.log).execute());
         rounds++;
       } while (this.again && result.status === "done" && rounds < 5);
       return result;
@@ -178,11 +193,13 @@ class Run {
     private readonly confirmDeletions: boolean,
     private readonly runAgain: () => void,
     private readonly fileLock: <T>(path: string, fn: () => Promise<T>) => Promise<T>,
+    private readonly log: (event: string) => void = () => {},
   ) {}
 
   async execute(): Promise<SyncResult> {
     let loaded = false;
     try {
+      this.log("loading sync state");
       this.state = await this.loadState();
       loaded = true;
       await this.run();
@@ -222,7 +239,9 @@ class Run {
       }
     }
 
+    this.log("scanning the vault");
     await this.scan();
+    this.log(`scanned ${this.local.size} files`);
 
     // E13: the vault looks emptied (unplugged drive, cleared storage).
     const gone = Object.entries(this.state.bases)
@@ -255,15 +274,19 @@ class Run {
       .map((r) => r.path);
     if (!this.confirmDeletions && this.tooMany(doomed.length, this.local.size)) throw new Paused({ reason: "remote_deletions", count: doomed.length, paths: doomed.slice(0, 50) });
 
+    this.log(`applying ${remote.size} changes`);
     for (const r of [...remote.values()].sort((a, b) => a.rev - b.rev)) {
       if (syncPathProblem(r.path)) continue;
+      this.log(`apply ${r.path}`);
       await this.reconcile(r.path, r);
       await this.changed();
     }
     // Restored server without these files: upload them again as new.
     for (const [path, base] of Object.entries(this.state.bases)) if (base.restored) await this.dropBase(path);
     this.state.cursor = Math.max(this.state.cursor, since);
+    this.log("saving sync state");
     await this.saveState();
+    this.log("sending local changes");
 
     // Push: deletions first, so a rename that only changes case can land (E16, E19).
     for (const [path, base] of Object.entries(this.state.bases)) {
