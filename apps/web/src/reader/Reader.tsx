@@ -113,6 +113,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
   // The highlight the Related list is for: the last one made or clicked.
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const newHighlight = useRef(false);
+  // Narrow screens: a small bar after highlighting that opens the Related list.
+  const [peek, setPeek] = useState(false);
   const panelRef = useRef<CompanionHandle>(null);
   const pendingSearch = useRef<string | null>(null);
 
@@ -321,7 +323,17 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
     if (!focusedId || !newHighlight.current) return;
     newHighlight.current = false;
     if (window.innerWidth >= WIDE_SCREEN) showPanel(true);
-  }, [focusedId, showPanel]);
+    else if (!panelOpen) setPeek(true);
+  }, [focusedId, showPanel, panelOpen]);
+
+  useEffect(() => {
+    if (!peek) return;
+    const t = setTimeout(() => setPeek(false), 7000);
+    return () => clearTimeout(t);
+  }, [peek, focusedId]);
+  useEffect(() => {
+    if (panelOpen) setPeek(false);
+  }, [panelOpen]);
 
   const searchFor = useCallback(
     (q: string) => {
@@ -939,6 +951,19 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
         )}
       </div>
 
+      {peek && (
+        <button
+          type="button"
+          className="related-peek"
+          onClick={() => {
+            setPeek(false);
+            showPanel(true);
+          }}
+        >
+          <span>Highlighted. Link it to related notes</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      )}
       <footer className="reader-foot">
         <input
           type="range"

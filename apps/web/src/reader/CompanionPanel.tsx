@@ -51,11 +51,16 @@ interface Props {
 }
 
 /** A window of the text around the first query word, with matches marked. */
+// Little words that match everywhere: marking them is noise.
+const STOPWORDS = new Set(
+  "the and for are but not you all any can her was one our out his has had how its may new now see two who did get him let say she too use with that this from they will have what were when your which their there been into than them then some more also only like over such very just about after other these would could should every".split(" "),
+);
+
 export function Snippet({ text, query }: { text: string; query: string }) {
   const words = query
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w.length > 1)
-    .map(foldTerm);
+    .map(foldTerm)
+    .filter((w) => w.length > 2 && !STOPWORDS.has(w));
   const folded = foldTerm(text); // same length as text for Latin/Vietnamese letters
   let start = 0;
   for (const w of words) {

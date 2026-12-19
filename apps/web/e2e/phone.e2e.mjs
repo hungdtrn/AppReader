@@ -193,6 +193,17 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.screenshot({ path: join(SHOTS, "phone-toolbar.png") });
     await page.locator(".sel-toolbar [aria-label^=\"Highlight\"]").first().tap();
     await page.locator(".sel-toolbar").waitFor({ state: "detached" });
+    // The panel doesn't open by itself on a phone; a bar offers the Related list instead.
+    const peek = page.getByRole("button", { name: /Link it to related notes/ });
+    await peek.waitFor({ timeout: 5000 });
+    const p = await peek.boundingBox();
+    assert.ok(p.y + p.height <= height && p.height >= 43.5, "the bar is on screen and easy to tap");
+    await page.screenshot({ path: join(SHOTS, "phone-related-peek.png") });
+    await peek.tap();
+    await page.locator(".companion .related").waitFor({ timeout: 5000 });
+    assert.equal(await peek.count(), 0, "the bar goes away once the list is open");
+    await page.keyboard.press("Control+\\");
+    await page.locator(".companion").waitFor({ state: "detached" });
   });
 
   step("P5 a PDF opens and draws its pages (pdf.js and its worker on an older web view)", async () => {

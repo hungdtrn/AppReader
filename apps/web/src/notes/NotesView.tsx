@@ -497,7 +497,7 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
                 </button>
                 {b.lines.slice(0, 2).map((l) => (
                   <div key={l} className="backlink-line">
-                    {l}
+                    {l.replace(/!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_m, t: string, alias?: string) => alias ?? t)}
                   </div>
                 ))}
               </li>

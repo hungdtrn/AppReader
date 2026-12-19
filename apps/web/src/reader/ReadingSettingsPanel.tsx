@@ -52,6 +52,7 @@ function Choice<T extends string | number>({ label, value, options, onPick }: { 
 
 /** The "Aa" popover: theme, font, size, spacing, margins, width, pages or scroll. */
 export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClose, focusMode, onFocusMode }: Props) {
+  const wide = window.matchMedia("(min-width: 701px)").matches;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const away = (e: MouseEvent) => {
@@ -97,7 +98,8 @@ export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClo
           />
           <Stepper label="Line spacing" value={s.lineHeight.toFixed(1)} onStep={step("lineHeight")} {...at("lineHeight")} />
           <Stepper label="Margins" value={`${s.margin}%`} onStep={step("margin")} {...at("margin")} />
-          <Stepper label="Page width" value={`${s.width}px`} onStep={step("width")} {...at("width")} />
+          {/* Page width and two columns do nothing on a phone-sized screen. */}
+          {wide && <Stepper label="Page width" value={`${s.width}px`} onStep={step("width")} {...at("width")} />}
           <Choice<Flow>
             label="Layout"
             value={s.flow}
@@ -107,7 +109,7 @@ export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClo
             ]}
             onPick={(flow) => onChange({ ...s, flow })}
           />
-          {s.flow === "paginated" && (
+          {wide && s.flow === "paginated" && (
             <Choice<1 | 2>
               label="Columns"
               value={s.columns}

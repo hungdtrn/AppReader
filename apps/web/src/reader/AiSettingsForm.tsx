@@ -63,7 +63,7 @@ export function AiSettingsForm({ current, onSave, onCancel }: Props) {
         <button type="button" className="link" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit">Save</button>
+        <button type="submit" className="primary">Save</button>
       </div>
     </form>
   );

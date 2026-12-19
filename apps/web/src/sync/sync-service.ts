@@ -105,6 +105,8 @@ export class SyncService {
   }
 
   private update(patch: Partial<SyncStatus>) {
+    if ("running" in patch || "last" in patch)
+      syncLog(`status: ${patch.running ? "running" : "idle"}${patch.last ? `, last ${patch.last.status}` : ""} (${this.listeners.size} watching${this.disposed ? ", closed" : ""})`);
     this.status = { ...this.status, ...patch };
     for (const fn of this.listeners) fn(this.status);
   }
@@ -176,6 +178,10 @@ export class SyncService {
     syncLog("sync requested");
     try {
       result = await this.engine.sync(opts);
+    } catch (e) {
+      // Never leave the status on "Syncing…" if a run breaks unexpectedly.
+      syncLog(`sync broke: ${e instanceof Error ? e.message : String(e)}`);
+      result = { status: "failed", pulled: 0, pushed: 0, changed: [], conflicts: [], skipped: [], error: { kind: "protocol", message: e instanceof Error ? e.message : String(e) } };
     } finally {
       this.running = false;
     }

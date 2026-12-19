@@ -795,7 +795,7 @@ button.danger { color: #b42318; }
 .kind.kind-highlight { background: #fbefc4; border-color: #f2c94c; color: #5a4500; }
 .kind.kind-note { background: #e3eefc; border-color: #9bbcf0; color: #1f3a5f; }
 .snippet { font-size: 14px; line-height: 1.45; }
-.snippet mark { background: #fbefc4; color: inherit; border-radius: 2px; }
+.snippet mark { background: color-mix(in srgb, var(--accent) 14%, transparent); color: inherit; border-radius: 2px; font-weight: 500; }
 .snippet.full { white-space: pre-wrap; }
 .result-path { font-size: 11px; color: var(--muted); }
 .no-results { color: var(--muted); font-size: 14px; padding: 8px; }
@@ -860,7 +860,8 @@ button.danger { color: #b42318; }
 .related-item:hover { background: var(--bg); }
 .related-item.linked { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .related-item .result-title { flex: 1; }
-.link-state { flex: none; font-size: 12px; color: var(--accent); font-weight: 600; }
+.link-state { flex: none; font-size: 12.5px; color: var(--accent); font-weight: 600; border: 1px solid var(--accent); border-radius: 999px; padding: 2px 10px; line-height: 1.4; }
+.related-item.linked .link-state { background: var(--accent); color: #fff; }
 .related-item .snippet { font-size: 12.5px; }
 
 /* Ask (milestone 6) */
@@ -1091,7 +1092,8 @@ button.danger { color: #b42318; }
 .lookup-entry ol { margin: 4px 0 0; padding-left: 20px; line-height: 1.45; }
 .lookup-translate { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .lookup-target { font-size: 12px; color: var(--muted); }
-.lookup-target select { margin-left: 4px; font-size: 12px; }
+.lookup-target select { margin-left: 4px; font-size: 13px; min-height: 32px; padding: 0 6px; border-radius: 6px; }
+@media (pointer: coarse) { .lookup-target select { min-height: 40px; font-size: 15px; } }
 .lookup-translation { margin: 6px 0 0; line-height: 1.5; white-space: pre-wrap; }
 .lookup-popup .muted { color: var(--muted); margin: 6px 0 0; }
 
@@ -1173,7 +1175,7 @@ button.danger { color: #b42318; }
   .topbar .vault-name { display: none; }
   .topbar-actions { margin-left: auto; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; justify-content: flex-end; }
   .shelf { padding: 12px; }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 14px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
 
   /* The reader's tools scroll sideways instead of squeezing the title out. */
   .reader-bar { gap: 8px; padding: 6px 8px; }
@@ -1258,7 +1260,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .note-pane { min-width: 0; min-height: 0; overflow: auto; padding: 18px 28px 40px; }
 .note-pane-empty { display: grid; place-items: center; color: var(--muted); }
 .note-toolbar { display: flex; align-items: center; gap: 10px; position: sticky; top: -18px; padding: 10px 0; background: var(--bg); z-index: 1; }
-.note-title { flex: 1; min-width: 0; margin: 0; font-size: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-title { flex: 1; min-width: 0; margin: 0; font-size: 22px; overflow-wrap: anywhere; }
 .note-toolbar-actions { display: flex; align-items: center; gap: 8px; }
 .note-back { display: none; }
 .save-state { font-size: 12px; color: var(--muted); }
@@ -1311,7 +1313,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .graph-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; margin: 0; }
 .graph-legend { position: absolute; left: 8px; bottom: 6px; display: flex; gap: 12px; list-style: none; margin: 0; padding: 2px 6px; font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--surface, #fff) 85%, transparent); border-radius: 6px; pointer-events: none; }
 .graph-legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
-.local-graph { margin-top: 24px; max-width: 720px; }
+.local-graph { margin-top: 24px; max-width: min(720px, 100%); }
 .local-graph-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .local-graph-head h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .topbar-actions button.active { background: var(--accent-soft, #e3e8f2); }
@@ -1361,4 +1363,34 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
   }
+}
+
+/* After highlighting on a narrow screen: one tap to the Related list. */
+.related-peek {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  cursor: pointer;
+  animation: peek-in 0.18s ease-out;
+}
+@keyframes peek-in { from { transform: translateY(12px); opacity: 0; } }
+
+/* Phone: a note or the graph takes the whole screen; its own ← goes back to the list. */
+@media (max-width: 700px) {
+  .notes-view.has-note .notes-topbar { display: none; }
 }
