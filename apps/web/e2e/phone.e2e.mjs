@@ -148,6 +148,9 @@ describe("phone layout", { timeout: 180000 }, () => {
     const frame = bookFrame();
     await frame.evaluate(() => {
       const p = [...document.querySelectorAll("p")].find((el) => el.textContent.trim().length > 20);
+      // A long-press: the touch starts, and Android never ends it once it
+      // becomes a selection.
+      p.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", isPrimary: true }));
       const r = document.createRange();
       r.setStart(p.firstChild, 0);
       r.setEnd(p.firstChild, 12);

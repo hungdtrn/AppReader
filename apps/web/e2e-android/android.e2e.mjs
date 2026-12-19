@@ -296,7 +296,10 @@ describe("Android app", { timeout: 600_000 }, () => {
     const x = Math.round(Number(web[1]) + spot.x * spot.dpr);
     const y = Math.round(Number(web[2]) + spot.y * spot.dpr);
     await shell(`input swipe ${x} ${y} ${x} ${y} 1200`); // a long-press
-    await page.locator(".sel-toolbar").waitFor({ timeout: 10_000 });
+    await page.locator(".sel-toolbar").waitFor({ timeout: 10_000 }).catch(async (e) => {
+      const selected = await bookFrame()?.evaluate(() => getSelection().toString()).catch((err) => `? ${err.message}`);
+      throw new Error(`${e.message}\nLong-press at ${x},${y} (web view at ${web[1]},${web[2]}, ${JSON.stringify(spot)}); selected: "${selected}"`);
+    });
     assert.match(await bookFrame().evaluate(() => getSelection().toString()), /territory/i, "the word is selected");
     // Android's own selection menu stays away (it has Select all and Share).
     for (let i = 0; i < 3; i++) {

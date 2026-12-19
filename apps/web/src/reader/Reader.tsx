@@ -666,10 +666,12 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
         // A mouse: when the button is released. A touch screen: long-press
         // and the selection handles send no "released" (the touch is
         // cancelled), so the toolbar comes once the selection stops changing.
+        // Only a mouse button counts as "still dragging": Android doesn't end
+        // a touch that turned into a long-press selection.
         let pressed = false;
         let settle: ReturnType<typeof setTimeout> | undefined;
-        sectionDoc.addEventListener("pointerdown", () => {
-          pressed = true;
+        sectionDoc.addEventListener("pointerdown", (ev) => {
+          pressed = ev.pointerType === "mouse";
           clearTimeout(settle);
         });
         sectionDoc.addEventListener("pointercancel", () => {
