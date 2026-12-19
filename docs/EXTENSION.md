@@ -24,9 +24,10 @@ or `…_firefox.zip`), then:
   zip to addons.mozilla.org as an unlisted add-on, which is free).
 
 The options page opens after installing. Enter your sync server's address
-and its admin key. The extension adds itself as a device called "Browser
-extension" and keeps only that device's own key; you can remove it on the
-server like any other device.
+and your AppReader username and password. The extension signs in as a device
+called "Browser extension" and keeps only that device's own key, never your
+password; you can sign it out from the app (**Sync → Your devices and
+password**) like any other device.
 
 ## Saving
 

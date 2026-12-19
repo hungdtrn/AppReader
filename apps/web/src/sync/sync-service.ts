@@ -4,7 +4,7 @@
 // gets focus, and every minute. See docs/SYNC.md.
 
 import { ObservedFS, type Vault } from "@appreader/core";
-import { SyncClient, SyncEngine, SyncTransportError, type SyncResult } from "@appreader/core/sync";
+import { SyncClient, SyncEngine, SyncTransportError, type AccountUser, type SyncResult } from "@appreader/core/sync";
 
 /**
  * The last sync requests, newest last: `globalThis.appreaderSyncLog` in the
@@ -21,15 +21,32 @@ import { netFetch } from "../platform/net";
 
 export interface SyncSettings {
   url: string;
-  /** This device's own key (never the admin key). Kept on this device only. */
+  /** This device's own key from signing in (never the password). Kept on this device only. */
   token: string;
   deviceName: string;
+  /** The account signed in (missing for devices added before accounts). */
+  user?: AccountUser;
+}
+
+/** How to get this device's key: sign in, create an account with an invite, or reset a password. */
+export type SignIn =
+  | { mode: "login"; username: string; password: string }
+  | { mode: "signup"; username: string; password: string; invite: string }
+  | { mode: "reset"; username: string; password: string; code: string };
+
+/** Someone on the server, as admins see them. */
+export interface ServerUser extends AccountUser {
+  disabled: boolean;
+  claimed: boolean;
+  devices: number;
+  lastSeen: number | null;
 }
 
 export interface SyncStatus {
   connected: boolean;
   url?: string;
   deviceName?: string;
+  user?: AccountUser;
   running: boolean;
   /** The last finished run. */
   last?: SyncResult & { at: number };
@@ -43,7 +60,7 @@ const lastKey = (vault: Vault) => `appreader.sync-last.${vault.id}`;
 export function loadSyncSettings(vault: Vault): SyncSettings | null {
   try {
     const s = JSON.parse(localStorage.getItem(settingsKey(vault)) ?? "null") as Partial<SyncSettings> | null;
-    if (s && typeof s.url === "string" && typeof s.token === "string") return { url: s.url, token: s.token, deviceName: s.deviceName ?? "" };
+    if (s && typeof s.url === "string" && typeof s.token === "string") return { url: s.url, token: s.token, deviceName: s.deviceName ?? "", user: s.user };
   } catch {
     // Unreadable: not connected.
   }
@@ -90,7 +107,7 @@ export class SyncService {
     } catch {
       last = undefined;
     }
-    this.status = { connected: !!this.settings, url: this.settings?.url, deviceName: this.settings?.deviceName, running: false, last, conflicts: [] };
+    this.status = { connected: !!this.settings, url: this.settings?.url, deviceName: this.settings?.deviceName, user: this.settings?.user, running: false, last, conflicts: [] };
     if (this.settings) this.start();
   }
 
@@ -112,27 +129,98 @@ export class SyncService {
   }
 
   /**
-   * Connects this vault to a server. `key` is either the server's admin key
-   * (this device is then added, and only its own key is kept) or a device
-   * key made for it. Throws a readable error if it doesn't work.
+   * Connects this vault to a server by signing in (or creating an account
+   * with an invite code, or setting a new password with a reset code). Only
+   * this device's own key is kept, never the password. Throws a readable error.
    */
-  async connect(urlInput: string, key: string, deviceName: string): Promise<void> {
+  async connect(urlInput: string, how: SignIn, deviceName: string): Promise<void> {
     const url = normalizeServerUrl(urlInput);
     if (!url) throw new Error("Enter the server's address.");
-    key = key.trim();
-    if (!key) throw new Error("Enter the admin key or a device key.");
+    const username = how.username.trim();
+    if (!username) throw new Error("Enter your username.");
+    if (!how.password) throw new Error("Enter your password.");
     const name = deviceName.trim() || defaultDeviceName();
-    const token = key.startsWith("ar_admin_") ? (await SyncClient.addDevice(url, key, name, netFetch)).token : key;
+    const body =
+      how.mode === "signup"
+        ? { username, password: how.password, device: name, invite: how.invite.trim() }
+        : how.mode === "reset"
+          ? { username, password: how.password, device: name, code: how.code.trim() }
+          : { username, password: how.password, device: name };
+    const { token, user } = await SyncClient.account(url, how.mode, body, netFetch);
     const client = new SyncClient({ url, token, fetch: netFetch, onEvent: syncLog });
     await client.info();
     await client.changes(0, 1); // checks the key
     this.stop();
-    // A different server than before: forget what we knew about the old one.
-    if (this.settings?.url !== url) await this.makeEngine(client).reset();
-    this.settings = { url, token, deviceName: name };
+    // A different server or account than before: forget what we knew about the old one.
+    if (this.settings?.url !== url || this.settings?.user?.id !== user.id) await this.makeEngine(client).reset();
+    this.settings = { url, token, deviceName: name, user };
     localStorage.setItem(settingsKey(this.vault), JSON.stringify(this.settings));
-    this.update({ connected: true, url, deviceName: name, conflicts: [] });
+    this.update({ connected: true, url, deviceName: name, user, conflicts: [] });
     this.start();
+  }
+
+  /** What the server says before signing in: whether it has accounts and needs its first one. */
+  static async serverInfo(urlInput: string): Promise<{ accounts: boolean; needsSetup: boolean } | null> {
+    const url = normalizeServerUrl(urlInput);
+    if (!url) return null;
+    try {
+      const res = await netFetch(`${url}/api/info`, { signal: AbortSignal.timeout(8_000) });
+      const body = (await res.json()) as { app?: string; accounts?: boolean; needsSetup?: boolean };
+      return body.app === "appreader-sync" ? { accounts: !!body.accounts, needsSetup: !!body.needsSetup } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A signed-in request to the server; throws the server's explanation. */
+  private async account<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+    if (!this.settings) throw new Error("Not connected to a sync server.");
+    let res: Response;
+    try {
+      res = await netFetch(`${this.settings.url}${path}`, {
+        method: init.method ?? (init.body !== undefined ? "POST" : "GET"),
+        headers: { Authorization: `Bearer ${this.settings.token}`, ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}) },
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      });
+    } catch {
+      throw new Error(`Can't reach your sync server at ${new URL(this.settings.url).host}.`);
+    }
+    const out = (await res.json().catch(() => ({}))) as T & { message?: string };
+    if (!res.ok) throw new Error(out.message ?? `The sync server answered ${res.status}.`);
+    return out;
+  }
+
+  /** Admins: everyone on the server. */
+  async listUsers(): Promise<ServerUser[]> {
+    return (await this.account<{ users: ServerUser[] }>("/api/admin/users")).users;
+  }
+
+  /** Admins: a new invite code (shown once). */
+  async createInvite(admin = false): Promise<{ code: string; expires: number }> {
+    return this.account("/api/admin/invites", { body: { admin } });
+  }
+
+  /** Admins: a one-time code someone uses to set a new password. */
+  async createResetCode(userId: string): Promise<{ code: string; expires: number }> {
+    return this.account(`/api/admin/users/${encodeURIComponent(userId)}/reset`, { body: {} });
+  }
+
+  /** Admins: turn an account off (signing out its devices) or on again. */
+  async setDisabled(userId: string, disabled: boolean): Promise<void> {
+    await this.account(`/api/admin/users/${encodeURIComponent(userId)}/disable`, { body: { disabled } });
+  }
+
+  /** Your devices signed in to the server. */
+  async listSessions(): Promise<{ id: string; name: string; lastSeen: number | null; current: boolean }[]> {
+    return (await this.account<{ sessions: { id: string; name: string; lastSeen: number | null; current: boolean }[] }>("/api/me")).sessions;
+  }
+
+  async signOutDevice(id: string): Promise<void> {
+    await this.account(`/api/me/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  async changePassword(current: string, password: string): Promise<void> {
+    await this.account("/api/me/password", { body: { current, password } });
   }
 
   /**
@@ -157,16 +245,21 @@ export class SyncService {
     return { title: body.title ?? pageUrl, notePath: body.notePath ?? "", duplicate: !!body.duplicate };
   }
 
-  /** Stops syncing this vault. The files stay; the server keeps its copy. */
+  /**
+   * Signs out and stops syncing this vault. The files stay; the server keeps
+   * its copy, and this device's key stops working there.
+   */
   async disconnect(): Promise<void> {
+    const client = this.client;
     this.stop();
+    await client?.signOut();
     if (this.engine) await this.engine.reset();
     this.engine = null;
     this.client = null;
     this.settings = null;
     localStorage.removeItem(settingsKey(this.vault));
     localStorage.removeItem(lastKey(this.vault));
-    this.update({ connected: false, url: undefined, deviceName: undefined, last: undefined, conflicts: [] });
+    this.update({ connected: false, url: undefined, deviceName: undefined, user: undefined, last: undefined, conflicts: [] });
   }
 
   /** Syncs now. `confirmDeletions` lets deletions that paused sync go ahead. */

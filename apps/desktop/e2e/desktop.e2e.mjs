@@ -919,11 +919,12 @@ describe("desktop app", { timeout: 780000 }, () => {
     await (await b.$(".sync-chip")).click();
     await (await b.$(".sync-dialog")).waitForExist();
     await fill("Server address", sync.url);
-    await fill("Admin key", sync.admin);
+    await fill("Username", sync.username);
+    await fill("Password", sync.password);
     await fill("This device", "Desktop test");
-    await (await (await b.$(".sync-dialog")).$("button=Connect")).click();
+    await (await (await b.$(".sync-dialog")).$("button[type=submit]")).click();
     await waitFor(async () => (await b.execute(() => document.querySelector(".sync-chip")?.dataset.syncState)) === "ok", { message: "synced", timeout: 30000 });
-    assert.match((await text(".sync-dialog .sync-connected")) ?? "", /Connected to http:\/\/[\d.]+:\d+ as Desktop test/);
+    assert.match((await text(".sync-dialog .sync-connected")) ?? "", /Signed in as tester on http:\/\/[\d.]+:\d+ \(Desktop test\)/);
     await waitFor(() => existsSync(join(sync.vaultDir, "documents", "systems.pdf")), { message: "book uploaded" });
     assert.equal(serverFile("notes", "My idea.md"), "# My idea\n\nLinks to [[Other]].\n");
     assert.ok(!existsSync(join(sync.vaultDir, ".obsidian")), "Obsidian's settings are not synced");
@@ -975,7 +976,7 @@ describe("desktop app", { timeout: 780000 }, () => {
   step("D43 Add link without a sync server: the desktop app downloads the page itself; a page saved before isn't saved twice", async () => {
     // Disconnect.
     await (await b.$(".sync-chip")).click();
-    await (await (await b.$(".sync-dialog")).$("button=Disconnect")).click();
+    await (await (await b.$(".sync-dialog")).$("button=Sign out")).click();
     await waitFor(async () => (await b.execute(() => document.querySelector(".sync-chip")?.dataset.syncState)) === "off", { message: "disconnected" });
     await b.keys(["Escape"]);
     web.requests.length = 0;

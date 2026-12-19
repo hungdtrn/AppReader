@@ -391,3 +391,15 @@ highlight results drop the date prefix; unread books show no progress bar;
 local graph depth reads Direct / 2 steps; Look up's language picker matches
 the other dropdowns. Left for later: generated covers, one segmented control
 for the three Ask buttons.
+
+## Accounts (invite-only)
+
+The sync server has accounts: each person signs in with a username and
+password and has their own vault on the server. Nobody can sign up without an
+invite code from an admin; the first account is made with a setup code the
+server prints when it starts. Admins invite people, give reset codes for
+forgotten passwords, and turn accounts off, in the app (**Sync → People on
+this server**) or on the command line. Each device signs in separately and
+can be signed out from any other. A server from before accounts keeps working:
+its vault becomes the first account's, and its old admin key claims it.
+Setup: [SYNC-SETUP.md](SYNC-SETUP.md).

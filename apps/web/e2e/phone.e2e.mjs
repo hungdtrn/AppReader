@@ -235,10 +235,12 @@ describe("phone layout", { timeout: 180000 }, () => {
     const { width, height } = viewport();
     assert.ok(d.x >= 0 && d.x + d.width <= width, "dialog fits the width");
     assert.ok(d.y >= 0 && d.y + d.height <= height, `dialog fits the height (${d.y}, ${d.height})`);
-    // Not clipped by anything: a tap on Connect lands on Connect.
-    const c = await box(".sync-dialog button[type=submit], .sync-dialog button.primary");
+    // Not clipped by anything: scrolled to, a tap on Sign in lands on Sign in.
+    await page.locator(".sync-dialog button[type=submit]").scrollIntoViewIfNeeded();
+    const c = await box(".sync-dialog button[type=submit]");
+    assert.ok(c.y + c.height <= height, "Sign in can be reached");
     const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.textContent, [c.x + c.width / 2, c.y + c.height / 2]);
-    assert.equal(hit?.trim(), "Connect");
+    assert.equal(hit?.trim(), "Sign in");
     await page.screenshot({ path: join(SHOTS, "phone-sync.png") });
     assert.deepEqual(problems, []);
   });

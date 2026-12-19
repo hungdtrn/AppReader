@@ -12,15 +12,16 @@
       pictures, and arrive in the app's <em>Read later</em> list on all your devices.
     </p>
     <section id="connected" hidden>
-      <p>Connected to <strong id="server-name"></strong>.</p>
-      <button id="disconnect" type="button">Disconnect</button>
+      <p>Signed in<span id="as-user"> as <strong id="user-name"></strong></span> on <strong id="server-name"></strong>.</p>
+      <button id="disconnect" type="button">Sign out</button>
     </section>
     <form id="connect" hidden>
       <label>Sync server address<input id="server" type="url" placeholder="http://192.168.1.20:8787" required autocomplete="url" /></label>
-      <label>Admin key (or a device key)<input id="key" type="password" placeholder="ar_admin_…" required autocomplete="off" /></label>
-      <p class="hint muted">The admin key adds this browser as a device; only the device's own key is kept. You can remove it later on the server.</p>
+      <label>Username<input id="username" required autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
+      <label>Password<input id="password" type="password" required autocomplete="current-password" /></label>
+      <p class="hint muted">Use the account you made in AppReader. Only this browser's own key is kept, never your password; you can sign it out from the app.</p>
       <p id="error" class="error" role="alert" hidden></p>
-      <button class="primary" type="submit">Connect</button>
+      <button class="primary" type="submit">Sign in</button>
     </form>
     <section class="muted small">
       <h2>How to save</h2>

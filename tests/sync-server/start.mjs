@@ -1,6 +1,8 @@
 // Starts the real AppReader sync server (apps/server/dist/server.mjs, built
 // with `pnpm --filter @appreader/server build`) for end-to-end tests, in a
-// fresh data folder. Returns its address, admin key and vault folder.
+// fresh data folder, and makes its first (admin) account with the setup code.
+// Returns its address, that account (username, password, key), the account's
+// vault folder on the server, and invite() for more accounts.
 
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -30,10 +32,10 @@ export async function startSyncServer({ host = "127.0.0.1", port = 0 } = {}) {
   let out = "";
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
-  const admin = await new Promise((resolveKey, reject) => {
+  const setupCode = await new Promise((resolveKey, reject) => {
     const t = setTimeout(() => reject(new Error(`sync server didn't start:\n${out}`)), 15_000);
     const check = () => {
-      const key = /Admin key[^:]*: (ar_admin_\S+)/.exec(out)?.[1];
+      const key = /Setup code: (\S+)/.exec(out)?.[1];
       if (key && /listening on/.test(out)) {
         clearTimeout(t);
         resolveKey(key);
@@ -42,11 +44,30 @@ export async function startSyncServer({ host = "127.0.0.1", port = 0 } = {}) {
     child.stdout.on("data", check);
     child.on("exit", (code) => reject(new Error(`sync server exited (${code}):\n${out}`)));
   });
+  const url = `http://${host}:${port}`;
+  const username = "tester";
+  const password = "tester password";
+  const res = await fetch(`${url}/api/auth/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ invite: setupCode, username, password, device: "Test runner" }),
+  });
+  const signed = await res.json();
+  if (res.status !== 201) throw new Error(`couldn't make the test account: ${JSON.stringify(signed)}`);
+  const api = (path, init = {}) =>
+    fetch(`${url}${path}`, { ...init, headers: { Authorization: `Bearer ${signed.token}`, "Content-Type": "application/json", ...init.headers } }).then((r) => r.json());
+  await api("/api/changes"); // opens the account's vault folder on the server
   return {
-    url: `http://${host}:${port}`,
-    admin,
+    url,
+    username,
+    password,
+    /** The test runner's own key for the account (an admin). */
+    token: signed.token,
+    api,
+    /** A new invite code. */
+    invite: async () => (await api("/api/admin/invites", { method: "POST", body: "{}" })).code,
     dataDir,
-    vaultDir: join(dataDir, "vault"),
+    vaultDir: join(dataDir, "users", signed.user.id, "vault"),
     log: () => out,
     async stop() {
       child.kill("SIGTERM");

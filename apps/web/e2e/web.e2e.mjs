@@ -1413,21 +1413,24 @@ describe("web app", { timeout: 720000 }, () => {
     }
   };
   const chip = (p) => p.locator(".sync-chip");
-  async function connect(p, key, name) {
+  async function connect(p, name, as = { username: sync.username, password: sync.password }) {
     await chip(p).click();
     const dialog = p.getByRole("dialog", { name: "Sync" });
+    if (as.invite) await dialog.getByRole("tab", { name: "Create account" }).click();
     await dialog.getByLabel("Server address").fill(sync.url);
-    await dialog.getByLabel("Admin key or device key").fill(key);
+    if (as.invite) await dialog.getByLabel("Invite code").fill(as.invite);
+    await dialog.getByLabel("Username").fill(as.username);
+    await dialog.getByLabel(as.invite ? "New password" : "Password", { exact: true }).fill(as.password);
     await dialog.getByLabel("This device's name").fill(name);
-    await dialog.getByRole("button", { name: "Connect" }).click();
-    await dialog.getByText(`Connected to ${sync.url}`).waitFor({ timeout: 15000 });
+    await dialog.getByRole("button", { name: as.invite ? "Create account" : "Sign in", exact: true }).click();
+    await dialog.getByText(`Signed in as ${as.username} on ${sync.url}`).waitFor({ timeout: 15000 });
     await p.locator('.sync-chip[data-sync-state="ok"]').waitFor({ timeout: 30000 });
     await p.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
   }
   let page2;
 
-  step("W57 connects to the sync server with the admin key and uploads the whole vault", async () => {
+  step("W57 signs in to the sync server and uploads the whole vault", async () => {
     sync = await startSyncServer();
     // Start from the library even if an earlier step stopped in the reader.
     if (!(await page.locator(".library").count())) {
@@ -1436,14 +1439,24 @@ describe("web app", { timeout: 720000 }, () => {
     }
     await chip(page).waitFor();
     assert.equal(await chip(page).textContent(), "Sync");
-    await connect(page, sync.admin, "Laptop browser");
+    // A wrong password is explained, and nothing is kept.
+    await chip(page).click();
+    const dialog = page.getByRole("dialog", { name: "Sync" });
+    await dialog.getByLabel("Server address").fill(sync.url);
+    await dialog.getByLabel("Username").fill(sync.username);
+    await dialog.getByLabel("Password", { exact: true }).fill("not the password");
+    await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+    await dialog.getByRole("alert").filter({ hasText: "Wrong username or password." }).waitFor();
+    await page.keyboard.press("Escape");
+    for (let i = problems.length - 1; i >= 0; i--) if (/status of 401/.test(problems[i])) problems.splice(i, 1);
+    await connect(page, "Laptop browser");
     const local = await opfsFiles(page);
     assert.ok(Object.keys(local).length >= 8, `vault: ${Object.keys(local)}`);
     await eventually("server has the vault", async () => assert.deepEqual(await serverFiles(), local));
-    // Only this device's own key is kept, never the admin key.
+    // Only this device's own key is kept, never the password.
     const stored = await page.evaluate(() => JSON.stringify(localStorage));
-    assert.ok(!stored.includes(sync.admin), "admin key must not be stored");
-    assert.match(stored, /ar_dev_/);
+    assert.ok(!stored.includes(sync.password), "the password must not be stored");
+    assert.match(stored, /ar_s_/);
   });
 
   step("W58 a second device connects and gets every book, highlight and note", async () => {
@@ -1461,7 +1474,7 @@ describe("web app", { timeout: 720000 }, () => {
     await page2.goto(URL);
     await page2.getByRole("button", { name: "Try it in browser storage" }).click();
     await page2.getByText("Your library is empty").waitFor();
-    await connect(page2, sync.admin, "Phone browser");
+    await connect(page2, "Phone browser");
     await eventually("device 2 matches device 1", async () => assert.deepEqual(await opfsFiles(page2), await opfsFiles(page)));
     // The library shows them, with their titles, without reopening.
     const titles = await page.locator(".meta .title").allTextContents();
@@ -1472,6 +1485,48 @@ describe("web app", { timeout: 720000 }, () => {
     await page2.locator(".book", { hasText: "Maps and Territories" }).click();
     await page2.waitForFunction(() => (document.querySelector(".book-view")?.getAttribute("data-drawn") ?? "").trim().length > 0, null, { timeout: 20000 });
     await page2.getByRole("button", { name: "← Library" }).click();
+  });
+
+  step("W58b an admin invites a friend; the friend's account and vault are their own", async () => {
+    // The admin makes an invite code in the Sync dialog.
+    await chip(page).click();
+    const dialog = page.getByRole("dialog", { name: "Sync" });
+    await dialog.getByText("People on this server").click();
+    await dialog.getByRole("button", { name: "Invite someone" }).click();
+    const code = (await dialog.locator(".sync-code code").textContent()).trim();
+    assert.match(code, /^[a-z2-9]{4}(-[a-z2-9]{4}){3}$/);
+    await page.keyboard.press("Escape");
+    // The friend, in another browser, creates an account with it.
+    const ctx3 = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    await ctx3.addInitScript(() => {
+      try {
+        localStorage.setItem("appreader.embedder", "hash");
+      } catch {}
+    });
+    const p3 = await ctx3.newPage();
+    p3.on("pageerror", (e) => problems.push(`[${currentStep} page3] pageerror: ${e.message}`));
+    await p3.goto(URL);
+    await p3.getByRole("button", { name: "Try it in browser storage" }).click();
+    await p3.getByText("Your library is empty").waitFor();
+    await p3.locator("input[type=file]").setInputFiles({ name: "Friend's book.pdf", mimeType: "application/pdf", buffer: readFileSync(join(FIXTURES, "systems.pdf")) });
+    await p3.getByText("Added 1 book").waitFor({ timeout: 20000 });
+    await connect(p3, "Friend's laptop", { username: "friend", password: "friend password", invite: code });
+    // The friend sees only their own book; nothing of the admin's arrives.
+    await new Promise((r) => setTimeout(r, 1500));
+    await p3.waitForFunction(() => [...document.querySelectorAll(".meta .title")].some((e) => e.textContent === "Thinking Test PDF"));
+    assert.deepEqual(await p3.locator(".meta .title").allTextContents(), ["Thinking Test PDF"]);
+    const theirs = Object.keys(await opfsFiles(p3));
+    assert.ok(!theirs.some((f) => f.startsWith("notes/")), `friend's vault: ${theirs}`);
+    // And the admin's server vault has none of the friend's files.
+    assert.ok(!Object.keys(await serverFiles()).some((f) => f.includes("Friend")), "admin's vault untouched");
+    // The admin sees the friend in the list, and the code is used up.
+    await chip(page).click();
+    await dialog.getByText("People on this server").click();
+    await dialog.locator(".sync-people li", { hasText: "friend" }).waitFor();
+    await page.keyboard.press("Escape");
+    const again = await fetch(`${sync.url}/api/auth/signup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ invite: code, username: "other", password: "other password", device: "x" }) });
+    assert.equal(again.status, 403);
+    await ctx3.close();
   });
 
   step("W59 changes reach the other device by themselves within seconds", async () => {
@@ -1538,14 +1593,17 @@ describe("web app", { timeout: 720000 }, () => {
     await page2.keyboard.press("Escape");
   });
 
-  step("W62 disconnecting stops syncing and forgets the device key; no errors on either device", async () => {
+  step("W62 signing out stops syncing, forgets the key here and on the server; no errors on either device", async () => {
+    const key = /ar_s_[\w-]+/.exec(await page2.evaluate(() => JSON.stringify(localStorage)))[0];
+    assert.equal((await fetch(`${sync.url}/api/changes`, { headers: { Authorization: `Bearer ${key}` } })).status, 200);
     await chip(page2).click();
     const dialog = page2.getByRole("dialog", { name: "Sync" });
-    await dialog.getByRole("button", { name: "Disconnect" }).click();
+    await dialog.getByRole("button", { name: "Sign out" }).click();
     await dialog.getByLabel("Server address").waitFor();
     await page2.keyboard.press("Escape");
     assert.equal(await chip(page2).getAttribute("data-sync-state"), "off");
-    assert.doesNotMatch(await page2.evaluate(() => JSON.stringify(localStorage)), /ar_dev_/);
+    assert.doesNotMatch(await page2.evaluate(() => JSON.stringify(localStorage)), /ar_s_/);
+    assert.equal((await fetch(`${sync.url}/api/changes`, { headers: { Authorization: `Bearer ${key}` } })).status, 401, "the key no longer works");
     await page2.context().close();
     const unexpected = problems.filter((p) => !/script-src|Refused to execute|Failed to load resource.*(401|404)/.test(p));
     assert.deepEqual(unexpected, []);
@@ -1651,10 +1709,9 @@ describe("web app", { timeout: 720000 }, () => {
   });
 
   step("W67 a page saved from another device (the browser extension) appears by itself", async () => {
-    const device = await (await fetch(`${sync.url}/api/devices`, { method: "POST", headers: { Authorization: `Bearer ${sync.admin}`, "Content-Type": "application/json" }, body: '{"name":"Browser extension"}' })).json();
     const res = await fetch(`${sync.url}/api/articles`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${device.token}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${sync.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ url: `${web.url}/articles/vietnamese`, html: (await (await fetch(`${web.url}/articles/vietnamese`)).text()) }),
     });
     assert.equal(res.status, 201);

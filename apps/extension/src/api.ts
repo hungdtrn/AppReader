@@ -1,10 +1,10 @@
-// Talks to the user's AppReader sync server. Only the server address and
-// this browser's device key are stored (never the admin key).
+// Talks to the user's AppReader sync server. Only the server address, the
+// username and this browser's own key are stored (never the password).
 
 export interface Settings {
   server: string;
   token: string;
-  deviceId?: string;
+  username?: string;
 }
 
 export interface SaveResult {
@@ -49,37 +49,39 @@ async function call(url: string, init: RequestInit): Promise<Response> {
 
 async function errorOf(res: Response): Promise<ApiError> {
   const body = (await res.json().catch(() => ({}))) as { message?: string };
-  if (res.status === 401) return new ApiError("The sync server didn't accept this browser's key. Connect again in the extension's options.");
+  if (res.status === 401) return new ApiError("This browser was signed out of the sync server. Sign in again in the extension's options.");
   return new ApiError(body.message ?? `The sync server answered ${res.status}.`);
 }
 
-/** Connects with the admin key (adds this browser as a device) or a device key. */
-export async function connect(serverInput: string, key: string, name = "Browser extension"): Promise<Settings> {
+/** Signs this browser in to an account on the server; only its own key is kept, never the password. */
+export async function connect(serverInput: string, username: string, password: string, name = "Browser extension"): Promise<Settings> {
   const server = cleanServerUrl(serverInput);
-  key = key.trim();
-  if (!key) throw new ApiError("Enter the admin key (or a device key).");
+  username = username.trim();
+  if (!username || !password) throw new ApiError("Enter your username and password.");
   const info = await call(`${server}/api/info`, {});
-  const body = (await info.json().catch(() => null)) as { app?: string } | null;
+  const body = (await info.json().catch(() => null)) as { app?: string; accounts?: boolean } | null;
   if (!info.ok || body?.app !== "appreader-sync") throw new ApiError(`${new URL(server).host} isn't an AppReader sync server.`);
-  let settings: Settings;
-  if (key.startsWith("ar_admin_")) {
-    const res = await call(`${server}/api/devices`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    if (res.status === 401) throw new ApiError("Wrong admin key.");
-    if (!res.ok) throw await errorOf(res);
-    const device = (await res.json()) as { id: string; token: string };
-    settings = { server, token: device.token, deviceId: device.id };
-  } else {
-    settings = { server, token: key };
+  if (!body.accounts) throw new ApiError("That sync server is from before accounts: update it to the latest version.");
+  const res = await call(`${server}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password, device: name }),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new ApiError(err.message ?? `The sync server answered ${res.status}.`);
   }
-  // Check the key works before keeping it.
-  const check = await call(`${server}/api/articles?url=${encodeURIComponent("https://example.com/")}`, { headers: { Authorization: `Bearer ${settings.token}` } });
-  if (!check.ok) throw await errorOf(check);
+  const signed = (await res.json()) as { token: string; user: { username: string } };
+  const settings: Settings = { server, token: signed.token, username: signed.user.username };
   await chrome.storage.local.set({ [KEY]: settings });
   return settings;
+}
+
+/** Signs this browser out on the server (best effort) and forgets it here. */
+export async function disconnect(): Promise<void> {
+  const s = await getSettings();
+  if (s) await fetch(`${s.server}/api/auth/logout`, { method: "POST", headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
+  await clearSettings();
 }
 
 export async function isSaved(s: Settings, url: string): Promise<{ saved: boolean; title?: string }> {

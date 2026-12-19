@@ -4,7 +4,7 @@
 #   cd deploy
 #   mkdir -p data                      # your vault on the server: a plain folder
 #   docker compose up -d --build       # sync server only
-#   docker compose logs appreader-sync # the admin key, printed on first start
+#   docker compose logs appreader-sync # the setup code for the first account, printed on first start
 #
 #   docker compose --profile search up -d   # also SearXNG (edit searxng/settings.yml first)
 

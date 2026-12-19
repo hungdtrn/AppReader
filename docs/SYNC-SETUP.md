@@ -18,16 +18,18 @@ docker compose up -d --build
 docker compose logs appreader-sync
 ```
 
-The log shows the **admin key** once, on the first start:
+The log shows a **setup code** on the first start:
 
 ```
-  Admin key (shown once; keep it safe): ar_admin_…
+  Setup code: k7mq-2xhp-9rtc-v4wn
 ```
 
-Keep it somewhere safe (a password manager). It is only used to add devices.
+It makes the first account, which is the server's admin. Accounts are
+invite-only: nobody can sign up without a code from an admin.
 
-- `deploy/data/vault/` is your vault on the server. `deploy/data/sync.db` is
-  the server's records. Back up the whole `data` folder.
+- `deploy/data/accounts.db` holds the accounts (passwords hashed with scrypt,
+  never stored as typed). `deploy/data/users/<id>/vault/` is each person's
+  vault, a plain folder. Back up the whole `data` folder.
 - The server listens on port 8080 (`SYNC_PORT=9000 docker compose up -d` to
   change it).
 - **Without Compose:** `docker build -f apps/server/Dockerfile -t appreader-sync .`
@@ -42,16 +44,19 @@ Keep it somewhere safe (a password manager). It is only used to add devices.
   `pnpm install && pnpm --filter @appreader/server build`, then
   `DATA_DIR=./data node apps/server/dist/server.mjs`.
 
-## 2. Connect each device
+## 2. Make your account, then sign in on each device
 
-In AppReader, click **Sync** (top right of the library), then enter:
+In AppReader, click **Sync** (top right of the library). On the first device,
+choose **Create account** and enter:
 
 - **Server address:** e.g. `http://192.168.1.10:8080` on your home network,
   or `https://sync.example.com`.
-- **Admin key** (the `ar_admin_…` key above).
+- **Invite code:** the setup code above.
+- A **username** and **password** (at least 8 characters).
 - **This device's name**, e.g. "Laptop" or "Phone".
 
-The device gets its own key and the admin key is not kept on it. The first
+On your other devices, choose **Sign in** with the same username and
+password. Each device gets its own key; the password is never kept on it. The first
 sync uploads (or downloads) the whole vault; after that only changes travel.
 Sync then runs by itself: when the app opens, a couple of seconds after you
 change something, within seconds of a change on another device, and every
@@ -108,15 +113,41 @@ The **web version** of AppReader, when opened from an `https://` address,
 can only reach an `https://` sync server (browsers block `http://` from
 secure pages). The desktop app can use either.
 
-## Managing devices and keys
+## Inviting people
 
-Run these next to the running server (`docker compose exec appreader-sync …`):
+Each person gets their own account and their own vault; nobody can see
+anyone else's. As an admin, in **Sync → People on this server**:
+
+- **Invite someone** shows a code that works once, for 7 days. The person
+  installs AppReader, chooses **Sync → Create account** and enters it.
+- **Reset password** shows a one-time code (valid 24 hours) for someone who
+  forgot theirs; they enter it under **Forgot password** with a new password.
+- **Turn off** signs an account out everywhere and stops it signing in.
+
+In **Sync → Your devices and password** you can sign out a lost device and
+change your password (which signs out your other devices).
+
+Signing in with a wrong password five times makes that account wait 15
+minutes.
+
+The same from the command line, next to the running server
+(`docker compose exec appreader-sync node server.mjs …`):
 
 | Command | What it does |
 |---|---|
-| `node server.mjs devices` | Lists the devices added, with when each was last seen |
-| `node server.mjs revoke <id>` | A lost phone: its key stops working at once; other devices keep syncing |
-| `node server.mjs reset-admin-key` | Prints a new admin key; the old one stops working (devices keep theirs) |
+| `invite` (or `invite --admin`) | Prints an invite code |
+| `users` | Lists accounts, their devices and when they were last seen |
+| `reset-password <username>` | Prints a one-time reset code |
+| `disable <username>` / `enable <username>` | Turns an account off (signing it out) or on |
+| `setup-code` | A new setup code, only while nobody administers the server |
+
+### Updating a server from before accounts
+
+The first start after updating moves your vault to the first account, named
+"owner", unchanged. Devices already connected keep syncing. To claim the
+account, choose **Sync → Create account** in the app and enter your **old
+admin key** (`ar_admin_…`) as the invite code, with the username and password
+you want. Then update the browser extension and sign in there.
 
 ## Updating
 
@@ -153,8 +184,10 @@ It listens on `http://127.0.0.1:8888` (this machine only). In AppReader:
 |---|---|
 | "Can't reach the sync server" | The address and port; that the device is on the same network or Tailscale; `docker compose ps` |
 | "That address isn't an AppReader sync server" | The port belongs to something else, or a proxy in front answers instead |
-| "The server doesn't accept that admin key" | Copy the key again from the first start's log, or make a new one with `reset-admin-key` |
-| "The sync server doesn't accept this device's key" | The device was revoked: Disconnect, then connect again with the admin key |
+| "That invite code isn't valid" | It was used, expired or cancelled: ask for a new one (or `setup-code` for the first account) |
+| "Wrong username or password." | Check both; after five tries the account waits 15 minutes. Forgot it: ask an admin for a reset code |
+| "This device was signed out of the sync server" | It was signed out from another device, the password changed, or the account was turned off: Sign out, then sign in again |
+| "This sync server is from before accounts" | Update the server |
 | **Sync paused** | Many files would be deleted at once. Open Sync: delete them everywhere, or get them back |
 | A note named "… (conflict 2026-12-18 1530).md" | It was changed in the same place on two devices; both versions are kept. Copy what you need, delete the copy |
 | Permission denied in the server's log | `data/` must belong to the user the container runs as: `sudo chown -R $(id -u):$(id -g) deploy/data` |

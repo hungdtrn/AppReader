@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { defaultDeviceName, type SyncService, type SyncStatus } from "./sync-service";
+import { defaultDeviceName, SyncService, type ServerUser, type SignIn, type SyncStatus } from "./sync-service";
 
 /** "just now", "5 min ago", "3 h ago", or a date. */
 function ago(at: number): string {
@@ -85,12 +85,30 @@ function SyncDialog({ service, status, onClose }: { service: SyncService; status
   );
 }
 
+type Mode = SignIn["mode"];
+const MODE_LABEL: Record<Mode, string> = { login: "Sign in", signup: "Create account", reset: "Forgot password" };
+
 function ConnectForm({ service }: { service: SyncService }) {
+  const [mode, setMode] = useState<Mode>("login");
   const [url, setUrl] = useState("");
-  const [key, setKey] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
   const [name, setName] = useState(defaultDeviceName());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  // Ask the server whether it still needs its first account.
+  const checkServer = async () => {
+    if (!url.trim()) return;
+    const info = await SyncService.serverInfo(url);
+    if (!info) return setHint(null);
+    if (!info.accounts) return setHint("This sync server is from before accounts: update it to the latest version.");
+    if (info.needsSetup) {
+      setMode("signup");
+      setHint("This server has no account yet. Create the first one with the setup code the server printed when it started (or, if you used it before accounts, your old admin key).");
+    } else setHint(null);
+  };
   return (
     <form
       className="sync-form"
@@ -99,7 +117,8 @@ function ConnectForm({ service }: { service: SyncService }) {
         setBusy(true);
         setError(null);
         try {
-          await service.connect(url, key, name);
+          const how: SignIn = mode === "signup" ? { mode, username, password, invite: code } : mode === "reset" ? { mode, username, password, code } : { mode, username, password };
+          await service.connect(url, how, name);
         } catch (err) {
           setError(err instanceof Error ? err.message : String(err));
         } finally {
@@ -108,22 +127,70 @@ function ConnectForm({ service }: { service: SyncService }) {
       }}
     >
       <p className="muted">
-        Keep this vault the same on all your devices through your own AppReader sync server. Your books and notes stay a normal folder on every device and on
-        the server.
+        Keep this vault the same on all your devices through an AppReader sync server you or a friend runs. Your books and notes stay a normal folder on every
+        device and on the server.
       </p>
+      <div className="notes-filters sync-modes" role="tablist" aria-label="Account">
+        {(["login", "signup", "reset"] as Mode[]).map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="tab"
+            aria-selected={mode === m}
+            className={mode === m ? "active" : ""}
+            onClick={() => {
+              setMode(m);
+              setError(null);
+            }}
+          >
+            {MODE_LABEL[m]}
+          </button>
+        ))}
+      </div>
       <label>
         Server address
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://sync.example.com or http://192.168.1.10:8080" autoComplete="url" required />
+        <input value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => void checkServer()} placeholder="https://sync.example.com or http://192.168.1.10:8080" autoComplete="url" required />
+      </label>
+      {hint && <p className="muted small sync-hint">{hint}</p>}
+      {mode !== "login" && (
+        <label>
+          {mode === "signup" ? "Invite code" : "Reset code"}
+          <input
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder={mode === "signup" ? "From the person who runs the server" : "From the server's admin"}
+            autoComplete="off"
+            spellCheck={false}
+            required
+          />
+        </label>
+      )}
+      <label>
+        Username
+        <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required />
       </label>
       <label>
-        Admin key or device key
-        <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="ar_admin_… (printed when the server first starts)" autoComplete="off" spellCheck={false} required />
+        {mode === "login" ? "Password" : "New password"}
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          minLength={mode === "login" ? undefined : 8}
+          required
+        />
       </label>
       <label>
         This device's name
         <input value={name} onChange={(e) => setName(e.target.value)} />
       </label>
-      <p className="muted small">With the admin key, this device gets its own key and the admin key isn't kept. A lost device's key can be revoked alone.</p>
+      <p className="muted small">
+        {mode === "signup"
+          ? "Accounts are by invitation: ask the person who runs the server for a code. Your vault on the server is yours alone."
+          : mode === "reset"
+            ? "Ask the server's admin for a reset code. Setting a new password signs out your other devices."
+            : "Only this device's own key is kept here, never your password. You can sign a lost device out from any other."}
+      </p>
       {error && (
         <p className="error" role="alert">
           {error}
@@ -131,7 +198,7 @@ function ConnectForm({ service }: { service: SyncService }) {
       )}
       <div className="actions">
         <button type="submit" className="primary" disabled={busy}>
-          {busy ? "Connecting…" : "Connect"}
+          {busy ? "Connecting…" : mode === "signup" ? "Create account" : mode === "reset" ? "Set password and sign in" : "Sign in"}
         </button>
       </div>
     </form>
@@ -152,7 +219,16 @@ function Connected({ service, status }: { service: SyncService; status: SyncStat
   return (
     <div className="sync-connected">
       <p>
-        Connected to <strong className="sync-url">{status.url}</strong> as <strong>{status.deviceName}</strong>.
+        {status.user ? (
+          <>
+            Signed in as <strong className="sync-user">{status.user.username}</strong> on <strong className="sync-url">{status.url}</strong>
+            {status.deviceName ? <> ({status.deviceName})</> : null}.
+          </>
+        ) : (
+          <>
+            Connected to <strong className="sync-url">{status.url}</strong> as <strong>{status.deviceName}</strong>.
+          </>
+        )}
       </p>
       <p className="sync-line" aria-live="polite">
         {status.running
@@ -225,9 +301,163 @@ function Connected({ service, status }: { service: SyncService; status: SyncStat
           Sync now
         </button>
         <button type="button" disabled={busy} onClick={() => run(() => service.disconnect())}>
-          Disconnect
+          {status.user ? "Sign out" : "Disconnect"}
         </button>
       </div>
+
+      {status.user && <AccountSection service={service} />}
+      {status.user?.admin && <PeopleSection service={service} />}
     </div>
+  );
+}
+
+/** A code shown once, with a Copy button. */
+function OneTimeCode({ label, code, note }: { label: string; code: string; note: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="sync-code" role="status">
+      <span className="muted small">{label}</span>
+      <code>{code}</code>
+      <button
+        type="button"
+        className="link"
+        onClick={() => {
+          void navigator.clipboard?.writeText(code).then(() => setCopied(true), () => {});
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+      <span className="muted small">{note}</span>
+    </div>
+  );
+}
+
+function AccountSection({ service }: { service: SyncService }) {
+  const [sessions, setSessions] = useState<{ id: string; name: string; lastSeen: number | null; current: boolean }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pw, setPw] = useState({ current: "", next: "" });
+  const [pwDone, setPwDone] = useState(false);
+  const load = () => service.listSessions().then(setSessions, (e) => setError(e instanceof Error ? e.message : String(e)));
+  return (
+    <details className="sync-section" onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && sessions === null && void load()}>
+      <summary>Your devices and password</summary>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {sessions && (
+        <ul className="sync-people" aria-label="Your devices">
+          {sessions.map((s) => (
+            <li key={s.id}>
+              <span>
+                {s.name}
+                {s.current ? " (this device)" : ""}
+                <span className="muted small"> · {s.lastSeen ? `seen ${ago(s.lastSeen)}` : "not seen yet"}</span>
+              </span>
+              {!s.current && (
+                <button type="button" className="link danger" onClick={() => service.signOutDevice(s.id).then(load, (e) => setError(String(e?.message ?? e)))}>
+                  Sign out
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="sync-form sync-password"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError(null);
+          try {
+            await service.changePassword(pw.current, pw.next);
+            setPw({ current: "", next: "" });
+            setPwDone(true);
+            void load();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        }}
+      >
+        <label>
+          Current password
+          <input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
+        </label>
+        <label>
+          New password
+          <input type="password" autoComplete="new-password" minLength={8} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required />
+        </label>
+        {pwDone && <p className="muted small">Password changed. Your other devices were signed out.</p>}
+        <div className="actions">
+          <button type="submit">Change password</button>
+        </div>
+      </form>
+    </details>
+  );
+}
+
+function PeopleSection({ service }: { service: SyncService }) {
+  const [users, setUsers] = useState<ServerUser[] | null>(null);
+  const [code, setCode] = useState<{ label: string; code: string; note: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const load = () => service.listUsers().then(setUsers, fail);
+  const until = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <details className="sync-section" onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && users === null && void load()}>
+      <summary>People on this server</summary>
+      <p className="muted small">Each person has their own vault. Invite someone with a code; it works once, for 7 days.</p>
+      <div className="actions">
+        <button
+          type="button"
+          className="primary"
+          onClick={() => service.createInvite().then((i) => setCode({ label: "Invite code", code: i.code, note: `Works once, until ${until(i.expires)}. Shown only now.` }), fail)}
+        >
+          Invite someone
+        </button>
+      </div>
+      {code && <OneTimeCode {...code} />}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {users && (
+        <ul className="sync-people" aria-label="People">
+          {users.map((u) => (
+            <li key={u.id} className={u.disabled ? "off" : ""}>
+              <span>
+                {u.username}
+                {u.admin ? " (admin)" : ""}
+                {u.disabled ? " (off)" : ""}
+                <span className="muted small">
+                  {" "}
+                  · {u.devices} device{u.devices === 1 ? "" : "s"}
+                  {u.lastSeen ? ` · seen ${ago(u.lastSeen)}` : ""}
+                </span>
+              </span>
+              <span className="sync-people-actions">
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() =>
+                    service
+                      .createResetCode(u.id)
+                      .then((r) => setCode({ label: `Reset code for ${u.username}`, code: r.code, note: `They enter it under Forgot password, until ${until(r.expires)}.` }), fail)
+                  }
+                >
+                  Reset password
+                </button>
+                {u.id !== service.getStatus().user?.id && (
+                  <button type="button" className={`link${u.disabled ? "" : " danger"}`} onClick={() => service.setDisabled(u.id, !u.disabled).then(load, fail)}>
+                    {u.disabled ? "Turn on" : "Turn off"}
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
   );
 }

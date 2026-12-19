@@ -339,10 +339,11 @@ describe("Android app", { timeout: 600_000 }, () => {
     await page.locator(".sync-chip").click();
     const dialog = page.getByRole("dialog", { name: "Sync" });
     await dialog.getByLabel("Server address").fill(serverUrl());
-    await dialog.getByLabel("Admin key or device key").fill(sync.admin);
+    await dialog.getByLabel("Username").fill(sync.username);
+    await dialog.getByLabel("Password", { exact: true }).fill(sync.password);
     await dialog.getByLabel("This device's name").fill("Emulator");
-    await dialog.getByRole("button", { name: "Connect" }).click();
-    await dialog.getByText("Connected to").waitFor({ timeout: 30_000 });
+    await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+    await dialog.getByText(`Signed in as ${sync.username}`).waitFor({ timeout: 30_000 });
     await page.locator('.sync-chip[data-sync-state="ok"]').waitFor({ timeout: 60_000 });
     await page.keyboard.press("Escape").catch(() => {});
     await eventually(async () => {
@@ -350,7 +351,7 @@ describe("Android app", { timeout: 600_000 }, () => {
       return s.includes("documents/maps-book.epub") && s.some((p) => p.startsWith("notes/")) && s.some((p) => p.startsWith("books/"));
     }, "the vault on the server");
     const stored = await page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith("appreader.sync.")).map(([, v]) => v).join(""));
-    assert.ok(!stored.includes(sync.admin), "the admin key isn't stored on the phone");
+    assert.ok(!stored.includes(sync.password), "the password isn't stored on the phone");
     // Sent by the app itself: Android's web view can refuse requests to the
     // local network (it did on a real phone whose browser reached the server).
     assert.ok(relay.seen.length > 0, "requests went through the relay");

@@ -45,9 +45,12 @@ Everything in the vault except:
 - `DELETE /api/files/<path>` with `X-Base-Rev`: same compare-and-swap.
 - `GET /api/events`: a stream that says "something changed, revision N",
   so devices that are online sync within seconds.
-- **Devices and keys:** on first start the server creates an admin key
-  (printed once, stored hashed). Adding a device (with the admin key) gives
-  it its own token; a lost phone's token can be revoked alone.
+- **Accounts and keys:** accounts are invite-only (the first is made with a
+  setup code printed at the first start). Each account has its own vault
+  (`users/<id>/`, its own revisions and server id); a request only ever
+  reaches the vault of the account its key belongs to. Signing in gives each
+  device its own token (stored hashed); a lost phone's token can be signed
+  out alone. See `apps/server/src/accounts.ts`.
 - **Server id:** a random id created with the database. If a device sees a
   different id (the server was reset or restored from an old backup), it
   starts over from revision 0 and compares by content (see E14).

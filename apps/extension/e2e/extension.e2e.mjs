@@ -94,26 +94,27 @@ const step = (name, fn) =>
   });
 
 describe("browser extension", { timeout: 300000 }, () => {
-  step("E1 installing opens the options page; a wrong key or address explains itself; the admin key adds this browser as a device", async () => {
+  step("E1 installing opens the options page; a wrong password or address explains itself; signing in keeps only this browser's key", async () => {
     const options = watch(await waitFor(() => ctx.pages().find((p) => p.url().endsWith("/options.html")), { message: "options page opened on install" }));
     await options.getByLabel("Sync server address").fill(sync.url);
-    await options.getByLabel("Admin key (or a device key)").fill("ar_admin_wrong");
-    await options.getByRole("button", { name: "Connect" }).click();
-    await options.getByRole("alert").filter({ hasText: "Wrong admin key." }).waitFor();
+    await options.getByLabel("Username").fill(sync.username);
+    await options.getByLabel("Password").fill("wrong password");
+    await options.getByRole("button", { name: "Sign in" }).click();
+    await options.getByRole("alert").filter({ hasText: "Wrong username or password." }).waitFor();
 
     await options.getByLabel("Sync server address").fill("http://127.0.0.1:9");
-    await options.getByRole("button", { name: "Connect" }).click();
+    await options.getByRole("button", { name: "Sign in" }).click();
     await options.getByRole("alert").filter({ hasText: "Can't reach your sync server at 127.0.0.1:9" }).waitFor();
 
     await options.getByLabel("Sync server address").fill(`${sync.url}/`);
-    await options.getByLabel("Admin key (or a device key)").fill(sync.admin);
-    await options.getByRole("button", { name: "Connect" }).click();
-    await options.getByText(`Connected to ${sync.url}.`).waitFor();
+    await options.getByLabel("Password").fill(sync.password);
+    await options.getByRole("button", { name: "Sign in" }).click();
+    await options.getByText(`Signed in as ${sync.username} on ${sync.url}.`).waitFor();
     const stored = JSON.stringify(await sw.evaluate(() => chrome.storage.local.get(null)));
-    assert.match(stored, /ar_dev_/, "keeps its own device key");
-    assert.ok(!stored.includes(sync.admin), "never keeps the admin key");
-    const devices = await (await fetch(`${sync.url}/api/devices`, { headers: { Authorization: `Bearer ${sync.admin}` } })).json();
-    assert.deepEqual(devices.devices.map((d) => d.name), ["Browser extension"]);
+    assert.match(stored, /ar_s_/, "keeps its own key");
+    assert.ok(!stored.includes(sync.password), "never keeps the password");
+    const me = await sync.api("/api/me");
+    assert.ok(me.sessions.some((d) => d.name === "Browser extension"), JSON.stringify(me.sessions));
     await options.close();
   });
 
@@ -189,21 +190,21 @@ describe("browser extension", { timeout: 300000 }, () => {
     await page.close();
   });
 
-  step("E7 a removed device: saving explains the key isn't accepted; Disconnect forgets it and the popup asks to connect", async () => {
-    const devices = await (await fetch(`${sync.url}/api/devices`, { headers: { Authorization: `Bearer ${sync.admin}` } })).json();
-    for (const d of devices.devices) await fetch(`${sync.url}/api/devices/${d.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${sync.admin}` } });
+  step("E7 a browser signed out from the app: saving explains it; Sign out forgets it and the popup asks to connect", async () => {
+    const me = await sync.api("/api/me");
+    for (const d of me.sessions) if (d.name === "Browser extension") await sync.api(`/api/me/sessions/${d.id}`, { method: "DELETE" });
     const { page, id } = await openTab(`${web.url}/articles/vietnamese`);
     let popup = await popupFor(id);
-    await popup.getByText("The sync server didn't accept this browser's key.", { exact: false }).first().waitFor();
+    await popup.getByText("This browser was signed out of the sync server.", { exact: false }).first().waitFor();
     await popup.getByRole("button", { name: "Save" }).click();
-    await popup.getByText("The sync server didn't accept this browser's key.", { exact: false }).first().waitFor();
+    await popup.getByText("This browser was signed out of the sync server.", { exact: false }).first().waitFor();
     assert.ok(!existsSync(vault("books", "Bản đồ và lãnh thổ.md")));
     await popup.getByRole("button", { name: "Try again" }).waitFor();
     await popup.close();
 
     const options = watch(await ctx.newPage());
     await options.goto(`chrome-extension://${extId}/options.html`);
-    await options.getByRole("button", { name: "Disconnect" }).click();
+    await options.getByRole("button", { name: "Sign out" }).click();
     await options.getByLabel("Sync server address").waitFor();
     assert.deepEqual(await sw.evaluate(() => chrome.storage.local.get(null)), {});
     popup = await popupFor(id);
