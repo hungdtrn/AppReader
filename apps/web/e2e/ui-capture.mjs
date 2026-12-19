@@ -174,8 +174,15 @@ async function capture(name, ctxOptions, phone) {
 
   await step("notes", async () => {
     await tap(page.getByRole("button", { name: "Notes", exact: true }));
+    await page.waitForTimeout(800);
+    // The graph shows first on a wide screen; on a phone the list does.
+    if (phone) {
+      await shot("notes-list");
+      await tap(page.getByRole("button", { name: "Graph", exact: true }));
+    }
     await page.waitForTimeout(2500);
     await shot("notes-graph");
+    if (phone) await tap(page.getByRole("button", { name: "Back to notes" }).first());
     await tap(page.locator(".notes-list .note-item", { hasText: "Models are compression" }).first());
     await page.waitForTimeout(1200);
     await shot("notes-note");

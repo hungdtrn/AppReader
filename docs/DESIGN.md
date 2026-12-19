@@ -361,6 +361,17 @@ the status bar; the window's content is now padded by the system bars,
 cut-out and keyboard (scripts/android/patch_local_network.py), checked by the
 Android test A1b on an Android 15 emulator.
 
+Screenshots for a round: `pnpm --filter @appreader/web build`, then
+`node apps/web/e2e/ui-capture.mjs <folder>` (every main screen on a 1366×860
+window and a Pixel 7). Decisions kept across rounds: clicking a Related row
+links it (the owner's spec), and on a wide screen the panel sits beside the
+book (the page reflows; that is the side-by-side layout asked for).
+
+Round 2 changes: a bar after highlighting on a phone that opens the Related
+list; Link/Linked pills; snippet marks skip little words; one-row selection
+toolbar on phones; AI settings as a dialog; the reader bar's "✦ Ask"; phone
+library in two columns; notes and graph full screen on phones.
+
 ## Prior art
 
 - **ReadAny** (GPL-3.0): reference for hybrid RAG, the reading agent and sync. Its ideas are borrowed, but no code is copied.
