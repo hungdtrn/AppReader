@@ -111,8 +111,12 @@ export function drawHighlight(rects: DOMRectList | DOMRect[], options: { color?:
   const doc = globalThis.document;
   const g = doc.createElementNS(SVG, "g");
   g.setAttribute("fill", options.color ?? COLOR_HEX.yellow);
-  g.style.opacity = "0.4";
-  g.style.mixBlendMode = "multiply";
+  // Multiply tints the text's background on light pages, but turns a colour
+  // almost black on a dark page; the theme picks the blend (styles.css).
+  // Custom properties reach into foliate's shadow DOM, so a theme change
+  // restyles highlights already drawn.
+  g.style.opacity = "var(--hl-opacity, 0.5)";
+  g.style.mixBlendMode = "var(--hl-blend, multiply)";
   for (const { left, top, height, width } of Array.from(rects)) {
     const el = doc.createElementNS(SVG, "rect");
     el.setAttribute("x", String(left));
@@ -149,7 +153,7 @@ export function drawInPage(doc: globalThis.Document, items: { h: Highlight; rang
         width: `${r.width}px`,
         height: `${r.height}px`,
         background: COLOR_HEX[h.color],
-        opacity: "0.4",
+        opacity: "0.5",
         mixBlendMode: "multiply",
       });
       layer.append(box);

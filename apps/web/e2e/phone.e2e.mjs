@@ -212,6 +212,80 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.locator(".companion").waitFor({ state: "detached" });
   });
 
+  step("P4b a highlight stands out from the page in every theme (light, sepia, dark)", async () => {
+    // P4 highlighted the first 12 characters of a paragraph. Find that text on
+    // screen, then compare the colour behind it with the page's own colour.
+    // Changing the theme lays the book out again; turn to the highlight's page.
+    const where = async () => {
+      for (let i = 0; ; i++) {
+        const h = await rectOnScreen();
+        const { width } = viewport();
+        if ((h.x >= 0 && h.x + h.width <= width) || i > 6) return h;
+        const y = viewport().height / 2;
+        if (h.x < 0) await swipe(80, 330, y);
+        else await swipe(330, 80, y);
+        await page.waitForTimeout(400);
+      }
+    };
+    const rectOnScreen = async () => {
+      const frame = bookFrame();
+      const r = await frame.evaluate(() => {
+        const p = [...document.querySelectorAll("p")].find((el) => el.textContent.trim().length > 20);
+        const range = document.createRange();
+        range.setStart(p.firstChild, 0);
+        range.setEnd(p.firstChild, 12);
+        const b = range.getClientRects()[0];
+        return { x: b.left, y: b.top, width: b.width, height: b.height };
+      });
+      const f = await (await frame.frameElement()).boundingBox();
+      return { x: f.x + r.x, y: f.y + r.y, width: r.width, height: r.height };
+    };
+    // The most common colour in a part of the screen: the background, not the letters.
+    const backgroundOf = async (clip) => {
+      const png = (await page.screenshot({ clip })).toString("base64");
+      return page.evaluate(async (data) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const c = document.createElement("canvas");
+        c.width = img.width;
+        c.height = img.height;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const px = ctx.getImageData(0, 0, c.width, c.height).data;
+        const counts = new Map();
+        for (let i = 0; i < px.length; i += 4) {
+          const k = `${px[i] >> 3},${px[i + 1] >> 3},${px[i + 2] >> 3}`;
+          counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+        const [best] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+        return best.split(",").map((n) => Number(n) * 8 + 4);
+      }, png);
+    };
+    const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const results = {};
+    for (const theme of ["Light", "Sepia", "Dark"]) {
+      await page.getByRole("button", { name: "Reading settings" }).tap();
+      await page.getByRole("dialog", { name: "Reading settings" }).getByRole("button", { name: theme, exact: true }).tap();
+      await page.getByRole("button", { name: "Reading settings" }).tap();
+      await page.getByRole("dialog", { name: "Reading settings" }).waitFor({ state: "detached" });
+      await page.waitForTimeout(400);
+      const h = await where();
+      const inside = await backgroundOf({ x: h.x + 1, y: h.y + 1, width: Math.max(4, h.width - 2), height: Math.max(4, h.height - 2) });
+      // The page just above the paragraph's first line (the gap between lines).
+      const page_ = await backgroundOf({ x: 4, y: Math.max(0, h.y - 6), width: 12, height: 4 });
+      results[theme] = { inside, page: page_, distance: Math.round(distance(inside, page_)) };
+      await page.screenshot({ path: join(SHOTS, `phone-highlight-${theme.toLowerCase()}.png`) });
+    }
+    for (const [theme, r] of Object.entries(results)) {
+      assert.ok(r.distance >= 45, `the highlight is easy to see in ${theme} (highlight ${r.inside}, page ${r.page}, difference ${r.distance})`);
+    }
+    // Back to following the system, as the other steps expect.
+    await page.getByRole("button", { name: "Reading settings" }).tap();
+    await page.getByRole("dialog", { name: "Reading settings" }).getByRole("button", { name: /System|Match system|Auto/ }).first().tap();
+    await page.getByRole("button", { name: "Reading settings" }).tap();
+  });
+
   step("P5 a PDF opens and draws its pages (pdf.js and its worker on an older web view)", async () => {
     await page.getByRole("button", { name: "← Library" }).click();
     await page.locator(".book", { hasText: "Thinking Test PDF" }).click();

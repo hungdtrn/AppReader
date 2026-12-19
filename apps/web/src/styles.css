@@ -17,6 +17,12 @@
 
 /* Theme: follows the system unless chosen in reading settings (data-theme). */
 :root[data-theme="light"] { color-scheme: light; }
+/* Highlights: multiply on light pages; plain see-through colour on dark ones,
+   where multiply turns them nearly black (highlight-dom.ts). */
+:root[data-theme="dark"] { --hl-blend: normal; --hl-opacity: 0.42; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { --hl-blend: normal; --hl-opacity: 0.42; }
+}
 :root[data-theme="sepia"] {
   color-scheme: light;
   --bg: #f4ecd8;
