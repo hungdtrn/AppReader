@@ -878,8 +878,8 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
         </div>
         <div className="reader-tools">
           {sync?.getStatus().connected && <SyncControl service={sync} />}
-          <button type="button" onClick={() => showPanel(!panelOpen)} aria-expanded={panelOpen} title="Search (Ctrl+K)">
-            Search
+          <button type="button" onClick={() => showPanel(!panelOpen)} aria-expanded={panelOpen} aria-label="Search and ask" title="Search and ask (Ctrl+K)">
+            ✦ Ask
           </button>
           {/* On a phone these go under ⋯ so the bar fits; on a wide screen they sit in the bar. */}
           <button type="button" className="more-toggle" aria-label="More" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>

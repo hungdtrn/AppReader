@@ -339,7 +339,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
             }
           }}
         />
-        <button type="button" className="ask-button" disabled={!query.trim()} onClick={() => void ask(query.replace(/^[?/]/, ""))} title="Ask the learning buddy (Enter on a question)">
+        <button type="button" className="ask-button primary" disabled={!query.trim()} onClick={() => void ask(query.replace(/^[?/]/, ""))} title="Ask the learning buddy (Enter on a question)">
           Ask
         </button>
         <button

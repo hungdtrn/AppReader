@@ -149,7 +149,7 @@ describe("phone layout", { timeout: 180000 }, () => {
   });
 
   step("P3 the side panel is a sheet at the bottom, and the page stays visible above it", async () => {
-    await page.getByRole("button", { name: "Search", exact: true }).tap();
+    await page.getByRole("button", { name: "Search and ask", exact: true }).tap();
     await page.locator(".companion").waitFor();
     await page.waitForTimeout(300);
     const sheet = await box(".companion");

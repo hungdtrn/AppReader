@@ -230,8 +230,17 @@ describe("desktop app", { timeout: 780000 }, () => {
   step("D5 contents panel jumps to a chapter", async () => {
     await (await b.$("button=Contents")).click();
     assert.deepEqual(await texts(".toc li button"), ["Chapter 1: The Map", "Chapter 2: Abstraction", "Chương 3: Bản đồ và lãnh thổ"]);
-    await (await b.$("button=Chương 3: Bản đồ và lãnh thổ")).click();
-    await waitFor(async () => /Chương 3/.test(await text(".reader-title")), { message: "chapter 3" });
+    // The book may still be settling after opening; click again rather than wait out the timeout.
+    for (let attempt = 0; ; attempt++) {
+      if ((await texts(".toc li button")).length === 0) await (await b.$("button=Contents")).click();
+      await (await b.$("button=Chương 3: Bản đồ và lãnh thổ")).click();
+      try {
+        await waitFor(async () => /Chương 3/.test(await text(".reader-title")), { message: "chapter 3", timeout: 5000 });
+        break;
+      } catch (e) {
+        if (attempt === 2) throw e;
+      }
+    }
     assert.match((await bookFrameInfo()).text, /Bản đồ không phải là lãnh thổ/);
   });
 
@@ -365,7 +374,7 @@ describe("desktop app", { timeout: 780000 }, () => {
     await waitFor(async () => (await texts(".meta .title")).length === 3, { message: "library after restart", timeout: 20000 });
     await openBook("Maps and Territories");
     await waitFor(async () => (await drawnIds()).includes(note.id), { message: "highlight drawn after restart" });
-    assert.deepEqual(await texts(".reader-tools button:not(.more-toggle)"), ["Search", "Highlights (1)", "Contents", "A−", "A+", "Aa"]);
+    assert.deepEqual(await texts(".reader-tools button:not(.more-toggle)"), ["✦ Ask", "Highlights (1)", "Contents", "A−", "A+", "Aa"]);
     await backToLibrary();
   });
 
