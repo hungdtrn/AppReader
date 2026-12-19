@@ -160,7 +160,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           pnpm tauri android init --ci
-          bash ../../scripts/android-patch.sh
+          bash ../../scripts/android-patch.sh --e2e
       # A release build, like the APK people install (http allowed by
       # android-patch.sh, release settings), plus one test-only feature that
       # lets the test tool inspect its web view.

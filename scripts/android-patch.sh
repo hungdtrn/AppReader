@@ -10,3 +10,13 @@ grep -q 'manifestPlaceholders\["usesCleartextTraffic"\] = "false"' "$gradle"
 sed -i 's/manifestPlaceholders\["usesCleartextTraffic"\] = "false"/manifestPlaceholders["usesCleartextTraffic"] = "true"/' "$gradle"
 ! grep -q 'usesCleartextTraffic"\] = "false"' "$gradle"
 echo "android-patch: http allowed for sync on the local network"
+
+# `--e2e` (CI tests only): mark release builds debuggable, so the tests can
+# read the app's files (adb run-as) and inspect its web view. Release
+# settings otherwise stay as people get them.
+if [ "${1:-}" = "--e2e" ]; then
+  grep -q 'getByName("release") {' "$gradle"
+  sed -i '/getByName("release") {/a\            isDebuggable = true' "$gradle"
+  grep -q 'isDebuggable = true' "$gradle"
+  echo "android-patch: release build marked debuggable (tests only)"
+fi
