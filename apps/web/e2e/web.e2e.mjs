@@ -1856,7 +1856,7 @@ describe("web app", { timeout: 720000 }, () => {
     await local.waitFor();
     await page.waitForFunction(() => Number(document.querySelector(".graph-local .graph-canvas")?.dataset.nodes) > 1);
     const one = Number(await local.getAttribute("data-nodes"));
-    await page.getByRole("radiogroup", { name: "Links away" }).getByRole("radio", { name: "2 links" }).click();
+    await page.getByRole("radiogroup", { name: "Links away" }).getByRole("radio", { name: "2 steps" }).click();
     await page.waitForFunction((n) => Number(document.querySelector(".graph-local .graph-canvas")?.dataset.nodes) >= n, one);
     const at = await page.evaluate(() => {
       const el = document.querySelector(".graph-local .graph-canvas");

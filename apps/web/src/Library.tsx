@@ -241,7 +241,7 @@ export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onC
                         ) : (
                           doc.author && <span className="author">{doc.author}</span>
                         )}
-                        <div className="progress" aria-label={`${Math.round(doc.progress * 100)}% read`}>
+                        <div className={`progress${doc.progress > 0 ? "" : " unread"}`} aria-label={`${Math.round(doc.progress * 100)}% read`}>
                           <div style={{ width: `${Math.round(doc.progress * 100)}%` }} />
                         </div>
                       </div>

@@ -755,7 +755,7 @@ button.danger { color: #b42318; }
   width: 100%;
   box-sizing: border-box;
   font: inherit;
-  padding: 8px 10px;
+  padding: 8px 30px 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
@@ -1378,13 +1378,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   gap: 12px;
   min-height: 48px;
   padding: 10px 16px;
-  border: none;
+  border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--surface);
+  color: var(--accent);
   font: inherit;
   font-weight: 600;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.12);
   cursor: pointer;
   animation: peek-in 0.18s ease-out;
 }
@@ -1427,3 +1427,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (pointer: coarse) {
   .lookup-popup button[aria-label="Close"] { min-width: 40px; min-height: 40px; }
 }
+
+/* Highlight card: finger-sized controls, Delete kept apart from Related */
+.hl-card-row .danger { margin-left: auto; }
+.hl-card-row .link + .danger { margin-left: 24px; }
+@media (pointer: coarse) {
+  .hl-card .sel-color { min-width: 40px; min-height: 40px; }
+  .hl-card .link { min-height: 44px; min-width: 44px; padding: 0 6px; }
+}
+/* An unread book shows no empty bar */
+.progress.unread { visibility: hidden; }

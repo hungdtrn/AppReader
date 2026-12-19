@@ -951,7 +951,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
         )}
       </div>
 
-      {peek && (
+      {peek && !card && (
         <button
           type="button"
           className="related-peek"

@@ -351,6 +351,9 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
             setQuery(e.target.value);
             if (e.target.value.trim()) setRelatedOpen(false);
           }}
+          onBlur={(e) => {
+            e.currentTarget.scrollLeft = 0;
+          }}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
@@ -443,7 +446,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
                   <span className="result-meta">
                     <span className={`kind kind-${c.kind}`}>{KIND_LABEL[c.kind]}</span>
                     <span className="result-title">
-                      {c.title}
+                      {c.kind === "highlight" ? c.title.replace(/^\d{4}-\d{2}-\d{2} /, "") : c.title}
                       {c.section && c.section !== c.title ? ` · ${c.section}` : ""}
                     </span>
                   </span>

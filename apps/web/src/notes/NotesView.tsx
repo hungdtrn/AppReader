@@ -536,7 +536,7 @@ function LocalGraph({ graph, path, onOpen }: { graph: NoteGraph; path: string; o
         <div className="notes-filters" role="radiogroup" aria-label="Links away">
           {[1, 2].map((d) => (
             <button key={d} type="button" role="radio" aria-checked={depth === d} className={depth === d ? "active" : ""} onClick={() => setDepth(d)}>
-              {d === 1 ? "1 link" : "2 links"}
+              {d === 1 ? "Direct" : "2 steps"}
             </button>
           ))}
         </div>
