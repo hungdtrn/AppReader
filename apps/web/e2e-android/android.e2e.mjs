@@ -242,6 +242,22 @@ describe("Android app", { timeout: 600_000 }, () => {
     assert.ok(Array.isArray(files));
   });
 
+  step("A1b the app's top bar stays below Android's status bar (and its bottom above the navigation bar)", async () => {
+    await shell("uiautomator dump /sdcard/ui.xml");
+    const xml = await shell("cat /sdcard/ui.xml");
+    const web = /class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(xml);
+    assert.ok(web, "the web view is on screen");
+    const dpi = Number(/(\d+)\s*$/.exec((await shell("wm density")).trim().split("\n").pop())[1]);
+    const dp = dpi / 160;
+    const size = /(\d+)x(\d+)/.exec(await shell("wm size"));
+    const screenH = Number(size[2]);
+    const [top, bottom] = [Number(web[2]), Number(web[4])];
+    assert.ok(top >= 20 * dp, `the app starts below the status bar (web view top ${top}px, status bar at least ${Math.round(20 * dp)}px)`);
+    assert.ok(bottom <= screenH - 8 * dp, `the app ends above the navigation bar (web view bottom ${bottom}px of ${screenH}px)`);
+    const bar = await page.evaluate(() => document.querySelector(".topbar")?.getBoundingClientRect().top ?? -1);
+    assert.ok(bar >= 0 && bar < 4, `the top bar is at the top of the app (${bar})`);
+  });
+
   step("A2 adds a book: real title, and its files land in the app's vault", async () => {
     const book = page.locator(".book", { hasText: "Maps and Territories" });
     // When Android closed the app halfway and this runs again, the book may

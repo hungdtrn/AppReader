@@ -103,7 +103,8 @@ jobs:
         env:
           E2E_SCREENSHOTS: ${{ runner.temp }}/shots
         with:
-          api-level: 34
+          # 35: edge to edge is enforced, as on current phones (status bar over the app unless handled).
+          api-level: 35
           arch: x86_64
           target: google_apis
           disable-animations: true
