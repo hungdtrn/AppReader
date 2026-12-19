@@ -2,6 +2,7 @@
 // (e.g. Ollama on this computer). Saved on this device only.
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { type AiSettings, DEFAULT_BASE_URL, DEFAULT_MODEL, type Provider } from "../ai/settings";
 
 interface Props {
@@ -16,16 +17,26 @@ export function AiSettingsForm({ current, onSave, onCancel }: Props) {
   const [model, setModel] = useState(current?.model ?? DEFAULT_MODEL.anthropic);
   const [baseURL, setBaseURL] = useState(current?.baseURL ?? "");
 
-  return (
+  // A dialog over everything, so the Related list and the Ask box keep their room.
+  return createPortal(
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
     <form
-      className="ai-settings"
+      className="ai-settings modal"
+      role="dialog"
+      aria-modal="true"
       aria-label="AI settings"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         onSave({ provider, apiKey: apiKey.trim(), model: model.trim() || DEFAULT_MODEL[provider], baseURL: baseURL.trim() });
       }}
     >
-      <strong>AI settings</strong>
+      <h2>AI settings</h2>
       <p className="hint">Your key is kept on this device only. Questions and the passages they use are sent to the service you choose.</p>
       <label>
         Service
@@ -66,5 +77,7 @@ export function AiSettingsForm({ current, onSave, onCancel }: Props) {
         <button type="submit" className="primary">Save</button>
       </div>
     </form>
+    </div>,
+    document.body,
   );
 }

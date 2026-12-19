@@ -1322,7 +1322,10 @@ describe("web app", { timeout: 720000 }, () => {
       });
       await lookupPopup().getByRole("button", { name: "Set up AI" }).click();
       await lookupPopup().waitFor({ state: "detached" });
-      await page.locator(".companion .ai-settings").waitFor();
+      const settings = page.getByRole("dialog", { name: "AI settings" });
+      await settings.waitFor();
+      await settings.getByRole("button", { name: "Cancel" }).click();
+      await settings.waitFor({ state: "detached" });
     } finally {
       await page.evaluate((v) => v && localStorage.setItem("appreader.ai", v), saved);
     }

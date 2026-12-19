@@ -439,8 +439,12 @@ describe("Android app", { timeout: 600_000 }, () => {
     // The server is back: syncing works again. A request stuck on a dead
     // connection gives up after its time limit (30 s), then sync retries.
     relay = await startRelay(sync.url, { port });
+    let chipSeen = "";
     await eventually(async () => {
-      if ((await page.locator('.sync-chip[data-sync-state="ok"]').count()) > 0) return true;
+      // "Synced", or "Synced · 1 conflict" (a conflict copy from the outage is still a finished sync).
+      chipSeen = await page.evaluate(() => [...document.querySelectorAll(".sync-chip")].map((c) => `${c.dataset.syncState}: ${c.textContent.trim()}`).join(" | "));
+      if (/(^|\| )(ok|warn): .*Synced/.test(chipSeen)) return true;
+      console.log(`[android] A9 sync chip: ${chipSeen}`);
       await page.locator(".sync-chip").click({ timeout: 5_000 }).catch(() => {});
       await dialog.getByRole("button", { name: "Sync now" }).click({ timeout: 5_000 }).catch(() => {});
       return false;
