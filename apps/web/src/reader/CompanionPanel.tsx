@@ -368,18 +368,20 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
           className="ask-button web-button"
           disabled={!query.trim()}
           onClick={() => void ask(query.replace(/^[?/]/, ""), settings, true)}
+          aria-label="Ask AI with web"
           title="The AI searches the web and answers, citing the pages it used (needs Claude)"
         >
-          Ask AI with web
+          AI + web
         </button>
         <button
           type="button"
           className="ask-button search-web-button"
           disabled={!query.trim()}
           onClick={() => setWebQuery(query.replace(/^[?/]/, "").trim())}
+          aria-label="Search internet"
           title="Search the internet here in the panel (no AI)"
         >
-          Search internet
+          Web search
         </button>
       </form>
       {showSettings && (

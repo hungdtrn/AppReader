@@ -589,7 +589,7 @@ describe("desktop app", { timeout: 780000 }, () => {
     await openBook("Maps and Territories");
     await b.keys(["Control", "k"]);
     await (await askBox()).setValue("How do maps compare to real land");
-    await (await b.$("button=Ask AI with web")).click();
+    await (await b.$("button[aria-label='Ask AI with web']")).click();
     const lastDone = () => b.execute(() => [...document.querySelectorAll(".exchange")].at(-1)?.matches(".exchange.done:has(.ask-web-tag)") ?? false);
     await waitFor(lastDone, { message: "web answer", timeout: 20000 });
     // The new answer is scrolled into view.
@@ -625,7 +625,7 @@ describe("desktop app", { timeout: 780000 }, () => {
     await b.execute((u) => localStorage.setItem("appreader.webSearch", JSON.stringify({ engine: "custom", custom: `${u}/search?q=%s`, searxng: "" })), engine.url);
     await b.keys(["Control", "k"]);
     await (await askBox()).setValue("entropy and maps");
-    await (await b.$("button=Search internet")).click();
+    await (await b.$("button[aria-label='Search internet']")).click();
     await waitFor(() => engine.searches().includes("entropy and maps"), { message: "search page requested" });
     await viewOverArea();
     assert.equal((await webState()).url, `${engine.url}/search?q=entropy%20and%20maps`);
@@ -671,7 +671,7 @@ describe("desktop app", { timeout: 780000 }, () => {
   step("D29 the engine can be changed (SearXNG); the view hides while the settings are open", async () => {
     await b.keys(["Control", "k"]);
     await (await askBox()).setValue("territory");
-    await (await b.$("button=Search internet")).click();
+    await (await b.$("button[aria-label='Search internet']")).click();
     await viewOverArea();
     await (await b.$('button[aria-label="Search engine"]')).click();
     await waitFor(async () => (await webState()).visible === false, { message: "hidden for settings" });

@@ -123,7 +123,13 @@ async function capture(name, ctxOptions, phone) {
     await selectInBook(page, "map", 60);
     await shot("selection");
   });
+  let mark = null;
   await step("related", async () => {
+    // Where the highlight will be, taken while the text is still selected.
+    mark = await bookFrame(page).evaluate(() => {
+      const r = getSelection().rangeCount ? getSelection().getRangeAt(0).getClientRects()[0] : null;
+      return r && { x: r.left + Math.min(8, r.width / 2), y: r.top + r.height / 2 };
+    });
     await page.keyboard.press("h");
     await page.waitForTimeout(2500);
     await shot("related");
@@ -131,13 +137,10 @@ async function capture(name, ctxOptions, phone) {
   await step("highlight-card", async () => {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(300);
-    const mark = await bookFrame(page).evaluate(() => {
-      const r = getSelection().rangeCount ? getSelection().getRangeAt(0).getBoundingClientRect() : null;
-      return r && { x: r.left + 5, y: r.top + r.height / 2 };
-    });
     if (mark) {
-      const f = await page.locator("foliate-view").boundingBox();
+      const f = await (await bookFrame(page).frameElement()).boundingBox();
       await page.mouse.click(f.x + mark.x, f.y + mark.y);
+      await page.locator(".hl-card").waitFor({ timeout: 5_000 }).catch(() => console.log("highlight card did not open"));
     }
     await shot("highlight-card");
     await page.keyboard.press("Escape");

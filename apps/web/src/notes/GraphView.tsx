@@ -90,12 +90,16 @@ export function GraphView({ graph, only, hideOrphans, focus, onOpen, label, clas
     const line = cssVar("--muted", "#667085");
     let sigma: Sigma;
     try {
+      const narrow = el.clientWidth < 520;
       sigma = new Sigma(g, el, {
         // Sizes in screen pixels, so a graph of two notes has dots as small as one of two hundred.
         settings: { itemSizesReference: "screen", autoRescaleContent: "nodes", // A small vault shows every name; a big one names dots as you zoom in.
-        labelRenderedSizeThreshold: g.order < 80 ? 0 : 12, renderEdgeLabels: false, stagePadding: 48, allowInvalidContainer: true },
+        labelRenderedSizeThreshold: g.order < 80 ? 0 : 12, renderEdgeLabels: false, stagePadding: narrow ? 72 : 48, allowInvalidContainer: true },
         nodeReducer: (key, data) => {
           const out: Partial<typeof data> = { labelColor: text };
+          // Narrow screens: shorten long names so they stay inside the frame.
+          const label = data.label as string | undefined;
+          if (narrow && label && label.length > 22) out.label = `${label.slice(0, 21).trimEnd()}…`;
           // Named: the open note, the dot pointed at and its neighbours, and big
           // (well-linked) dots; the rest show their names as you zoom in.
           if (key === focus) out.labelVisibility = "visible";

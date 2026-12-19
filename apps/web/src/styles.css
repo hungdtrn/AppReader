@@ -867,7 +867,7 @@ button.danger { color: #b42318; }
 /* Ask (milestone 6) */
 .companion-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .companion-box input { flex: 1; min-width: 0; }
-.ask-button { flex: none; }
+.ask-button { flex: 1 1 0; min-width: 0; padding: 6px 8px; white-space: nowrap; font-size: 13px; }
 .ask-about-chip {
   flex-basis: 100%;
   display: flex;
