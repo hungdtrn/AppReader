@@ -663,6 +663,22 @@ describe("web app", { timeout: 720000 }, () => {
     await page.keyboard.press("Escape");
   });
 
+  step("W26b typing in the box folds the Related list so results show right under it; one click opens it again", async () => {
+    const box = page.getByRole("searchbox", { name: "Search your books and notes" });
+    await box.fill("bản đồ");
+    const folded = page.getByRole("button", { name: /Related to your highlight/ });
+    await folded.waitFor();
+    assert.equal(await page.locator(".related").count(), 0, "the list is folded");
+    await page.keyboard.press("Enter");
+    await page.locator(".results .result").first().waitFor({ timeout: 10000 });
+    const panel = await page.locator(".companion").boundingBox();
+    const results = await page.locator(".results").boundingBox();
+    assert.ok(results.y - panel.y < 300, `results start near the top of the panel (${Math.round(results.y - panel.y)}px down)`);
+    await folded.click();
+    await page.waitForFunction(() => document.querySelectorAll(".related-item.linked").length === 2);
+    await box.fill("");
+  });
+
   step("W27 on a narrow window the panel stays closed; the card's Related button opens it", async () => {
     await page.keyboard.press("Control+Backslash");
     await page.locator(".companion").waitFor({ state: "detached" });

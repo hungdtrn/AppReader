@@ -1045,12 +1045,12 @@ button.danger { color: #b42318; }
 .rs-stepper button, .rs-choice button { padding: 3px 9px; font-size: 13px; }
 .rs-choice { display: flex; gap: 4px; }
 .rs-choice button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
-.rs-theme { width: 30px; height: 30px; border-radius: 50%; padding: 0; border: 2px solid var(--border); }
-.rs-theme[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-.rs-theme.system { background: linear-gradient(135deg, #faf8f3 50%, #16191f 50%); }
-.rs-theme.light { background: #faf8f3; }
-.rs-theme.sepia { background: #f4ecd8; }
-.rs-theme.dark { background: #16191f; }
+.rs-choice .rs-theme { width: 30px; height: 30px; border-radius: 50%; padding: 0; border: 2px solid var(--border); }
+.rs-choice .rs-theme[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.rs-choice .rs-theme.system { background: linear-gradient(135deg, #faf8f3 50%, #16191f 50%); }
+.rs-choice .rs-theme.light { background: #faf8f3; }
+.rs-choice .rs-theme.sepia { background: #f4ecd8; }
+.rs-choice .rs-theme.dark { background: #16191f; }
 .rs-reset { align-self: flex-start; font-size: 12px; }
 /* PDFs keep their own colours; in the dark theme their pages are inverted. */
 :root[data-pdf-dark] .book-view.fixed-layout foliate-view { filter: invert(0.88) hue-rotate(180deg); }
@@ -1399,3 +1399,20 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ai-settings.modal { margin: 0; gap: 12px; font-size: 14px; width: min(460px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
 .ai-settings.modal h2 { margin: 0; font-size: 17px; }
 .ai-settings.modal input, .ai-settings.modal select { padding: 8px 10px; }
+
+/* The Related list folded while you search or ask. */
+.related-folded {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0 14px 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}

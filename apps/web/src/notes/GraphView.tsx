@@ -37,7 +37,7 @@ function seed(key: string): number {
 
 /** Dot radius in pixels: 4 without links, 8 with 1, 12 with 4, 23 with 20, at most 28. */
 export function dotSize(links: number, focus = false): number {
-  return Math.min(28, 4 + 4.2 * Math.sqrt(links)) + (focus ? 2 : 0);
+  return Math.min(30, 4 + 6 * Math.sqrt(links)) + (focus ? 2 : 0);
 }
 
 /** Labels are kept short; the full title shows when the note opens. */
@@ -92,7 +92,8 @@ export function GraphView({ graph, only, hideOrphans, focus, onOpen, label, clas
     try {
       sigma = new Sigma(g, el, {
         // Sizes in screen pixels, so a graph of two notes has dots as small as one of two hundred.
-        settings: { itemSizesReference: "screen", autoRescaleContent: "nodes", labelRenderedSizeThreshold: 12, renderEdgeLabels: false, stagePadding: 48, allowInvalidContainer: true },
+        settings: { itemSizesReference: "screen", autoRescaleContent: "nodes", // A small vault shows every name; a big one names dots as you zoom in.
+        labelRenderedSizeThreshold: g.order < 80 ? 0 : 12, renderEdgeLabels: false, stagePadding: 48, allowInvalidContainer: true },
         nodeReducer: (key, data) => {
           const out: Partial<typeof data> = { labelColor: text };
           // Named: the open note, the dot pointed at and its neighbours, and big

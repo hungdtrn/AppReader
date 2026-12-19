@@ -149,7 +149,7 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
                       <span className="note-item-title">{n.title}</span>
                       <span className={`kind kind-${n.kind}`}>{KIND_LABEL[n.kind]}</span>
                     </span>
-                    {n.excerpt && n.excerpt !== n.title && <span className="note-item-excerpt">{n.excerpt}</span>}
+                    {n.excerpt && n.excerpt !== n.title && n.kind !== "book" && n.kind !== "article" && <span className="note-item-excerpt">{n.excerpt}</span>}
                   </button>
                 </li>
               ))
@@ -168,7 +168,11 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
                 <input type="checkbox" checked={hideOrphans} onChange={(e) => setHideOrphans(e.target.checked)} /> Hide notes without links
               </label>
             </div>
-            <p className="muted small graph-hint">Shows the notes the list on the left shows. Point at a note to see its links; click it to open it.</p>
+            <p className="muted small graph-hint">
+              {window.matchMedia("(pointer: coarse)").matches
+                ? "Bigger dots have more links. Tap a note to open it."
+                : "Bigger dots have more links. Follows the list's filters. Point at a note to see its links; click it to open it."}
+            </p>
             <GraphView
               graph={graph}
               only={shownPaths}

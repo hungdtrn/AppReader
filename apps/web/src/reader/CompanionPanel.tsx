@@ -89,6 +89,10 @@ export function Snippet({ text, query }: { text: string; query: string }) {
       parts.push({ t: slice.slice(i), mark: false });
       break;
     }
+    // Mark whole words ("map" in "maps" marks "maps").
+    const isWord = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+    while (hit > i && isWord(slice[hit - 1])) hit--, len++;
+    while (hit + len < slice.length && isWord(slice[hit + len])) len++;
     if (hit > i) parts.push({ t: slice.slice(i, hit), mark: false });
     parts.push({ t: slice.slice(hit, hit + len), mark: true });
     i = hit + len;
@@ -164,6 +168,11 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
   const [settings, setSettings] = useState<AiSettings | null>(loadAiSettings);
   const [webQuery, setWebQuery] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  // The Related list folds to one line while you search or ask, so the
+  // answers show right under the box; a new highlight opens it again.
+  const [relatedOpen, setRelatedOpen] = useState(true);
+  const relatedId = related?.highlight.id;
+  useEffect(() => setRelatedOpen(true), [relatedId]);
   const pendingQuestion = useRef<{ q: string; web: boolean } | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
@@ -263,6 +272,7 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
     search(q: string) {
       setWebQuery(null);
       setQuery(q);
+      if (q.trim()) setRelatedOpen(false);
       input.current?.focus();
     },
     searchWeb(q: string) {
@@ -303,7 +313,15 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
           ✕
         </button>
       </div>
-      {related && <RelatedList key={related.highlight.id} service={service} highlight={related.highlight} onLink={related.onLink} />}
+      {related &&
+        (relatedOpen ? (
+          <RelatedList key={related.highlight.id} service={service} highlight={related.highlight} onLink={related.onLink} />
+        ) : (
+          <button type="button" className="related-folded" aria-expanded={false} onClick={() => setRelatedOpen(true)}>
+            <span>Related to your highlight</span>
+            <span aria-hidden="true">▸</span>
+          </button>
+        ))}
       <form
         className="companion-box"
         onSubmit={(e) => {
@@ -329,7 +347,10 @@ export const CompanionPanel = forwardRef<CompanionHandle, Props>(function Compan
           value={query}
           placeholder={about ? "Ask about this passage…" : "Search, or ask a question…"}
           aria-label="Search your books and notes"
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (e.target.value.trim()) setRelatedOpen(false);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
