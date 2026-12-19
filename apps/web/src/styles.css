@@ -896,7 +896,7 @@ button.danger { color: #b42318; }
 }
 .ai-settings .hint { margin: 0; color: var(--muted); font-size: 12px; }
 .ai-settings label { display: flex; flex-direction: column; gap: 3px; }
-.ai-settings input, .ai-settings select {
+.ai-settings input, .ai-settings select, .lookup-popup select {
   font: inherit;
   padding: 5px 8px;
   border: 1px solid var(--border);

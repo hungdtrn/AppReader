@@ -382,3 +382,12 @@ library in two columns; notes and graph full screen on phones.
 - **Smart Connections, Reor, qmd**: semantic search over a Markdown vault.
 - **Readwise Reader**: daily review, the "connect related highlights" button and auto-highlight.
 - **Kindle, Apple Books**: the selection toolbar pattern.
+
+**Round 4** (reviewer: "calm and mostly polished"): side-panel buttons on one
+row (Ask · AI + web · Web search); phone graph names shortened to fit; the
+highlight card has finger-sized controls with Delete set apart; the
+"Link it to related notes" bar is lighter and hides while the card is open;
+highlight results drop the date prefix; unread books show no progress bar;
+local graph depth reads Direct / 2 steps; Look up's language picker matches
+the other dropdowns. Left for later: generated covers, one segmented control
+for the three Ask buttons.
