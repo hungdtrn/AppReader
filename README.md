@@ -83,7 +83,7 @@ pnpm test && pnpm typecheck
 
 ## Builds
 
-- **Every push:** GitHub Actions runs type checks, tests and the web build (`.github/workflows/ci.yml`).
-- **Installers:** push a version tag (for example `git tag v0.1.0 && git push --tags`), or run **Release apps** from the Actions tab. Installers for Windows, macOS and Linux, and an Android APK, are attached to the GitHub release (a draft for tags, a pre-release otherwise). The sync server's Docker image goes to ghcr.io.
-- **Android:** CI builds a debug APK and runs it in an Android emulator (`apps/web/e2e-android`): library, adding a book, reading, highlighting and syncing with a real server. Installing on a phone: [docs/SYNC-SETUP.md](docs/SYNC-SETUP.md#on-an-android-phone).
+- **Every push:** GitHub Actions runs type checks, unit tests, the web build and the web, desktop and extension end-to-end tests (`.github/workflows/ci.yml`). Changes that only touch documentation (`*.md`, `docs/`) skip it.
+- **Android test** (`.github/workflows/android.yml`, ~25 minutes): builds the APK and runs it in an Android emulator (`apps/web/e2e-android`): library, adding a book, reading, a real long-press, highlighting, syncing with a real server, the local network permission. It runs when Android files change (the Tauri shell, `scripts/android*`, `apps/web/src/platform`, the test itself), before every release, or by hand (Actions tab → **Android** → *Run workflow*).
+- **Installers:** push a version tag (for example `git tag v0.1.0 && git push --tags`), or run **Release apps** from the Actions tab. Windows and Linux installers, the Android APK (only if the Android test passes), the browser extension and the sync server's Docker image (ghcr.io) are built each time. macOS installers are built for version tags, and by hand only with **Build macOS installers** ticked. Installing on a phone: [docs/SYNC-SETUP.md](docs/SYNC-SETUP.md#on-an-android-phone).
 - The installers are not code-signed yet. On Windows, click *More info → Run anyway*; on macOS, right-click the app and choose *Open* the first time.

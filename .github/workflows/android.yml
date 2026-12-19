@@ -1,0 +1,117 @@
+name: Android
+
+# The Android app in an emulator: library, adding a book, reading, a real
+# long-press and highlighting, syncing with a server, the local network
+# permission. It takes ~25 minutes, so it runs only when Android files
+# change, before every release (release.yml), or by hand (Actions tab, "Run
+# workflow").
+on:
+  push:
+    paths:
+      - "apps/desktop/src-tauri/**"
+      - "scripts/android/**"
+      - "scripts/android-patch.sh"
+      - "apps/web/e2e-android/**"
+      - "apps/web/src/platform/**"
+      - "tests/relay/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "apps/desktop/src-tauri/**"
+      - "scripts/android/**"
+      - "scripts/android-patch.sh"
+      - "apps/web/e2e-android/**"
+      - "apps/web/src/platform/**"
+      - "tests/relay/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: android-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  # The Android app: build a debug APK and drive it in an Android emulator
+  # (library, adding a book, reading, highlighting, syncing with a server).
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Free disk space (the build and the emulator need ~20 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/lib/node_modules/@angular
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android NDK (preinstalled on GitHub's runners)
+        run: |
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          ls "$ANDROID_NDK_LATEST_HOME" > /dev/null
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: android
+      - run: pnpm install --frozen-lockfile
+      - name: Generate the Android project
+        working-directory: apps/desktop
+        run: |
+          pnpm tauri android init --ci
+          bash ../../scripts/android-patch.sh --e2e
+      # A release build, like the APK people install (http allowed by
+      # android-patch.sh, release settings), plus one test-only feature that
+      # lets the test tool inspect its web view.
+      - name: Build the APK (release, emulator architecture)
+        working-directory: apps/desktop
+        run: pnpm tauri android build --apk --target x86_64 --features e2e-inspect
+      - name: Sign it with a throwaway key, keep it, drop the build folders
+        run: |
+          unsigned=$(find apps/desktop/src-tauri/gen/android -name "*release*.apk" | head -1)
+          test -n "$unsigned" && ls -la "$unsigned"
+          pass=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/ci.jks" -storepass "$pass" -keypass "$pass" -alias ci \
+            -keyalg RSA -keysize 2048 -validity 1 -dname "CN=AppReader CI" > /dev/null
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p "$RUNNER_TEMP/apk"
+          "$bt/zipalign" -f 4 "$unsigned" "$RUNNER_TEMP/apk/aligned.apk"
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/ci.jks" --ks-pass "pass:$pass" --out "$RUNNER_TEMP/apk/appreader-release.apk" "$RUNNER_TEMP/apk/aligned.apk"
+          rm "$RUNNER_TEMP/ci.jks" "$RUNNER_TEMP/apk/aligned.apk"
+          echo "APK=$RUNNER_TEMP/apk/appreader-release.apk" >> "$GITHUB_ENV"
+          rm -rf apps/desktop/src-tauri/target apps/desktop/src-tauri/gen/android/app/build ~/.gradle/caches
+          df -h /
+      - run: pnpm --filter @appreader/server build
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the app in an emulator
+        timeout-minutes: 30
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          E2E_SCREENSHOTS: ${{ runner.temp }}/shots
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: pnpm --filter @appreader/web e2e:android
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-e2e-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

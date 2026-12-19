@@ -5,11 +5,19 @@ name: Release apps
 # makes a draft release to review and publish; or manually from the Actions
 # tab ("Run workflow"), which publishes a pre-release called dev-<run number>.
 # Windows and macOS runners use more of the free minutes, so this does not
-# run on every push.
+# run on every push. macOS installers (the costliest: one build counts as
+# ~200 minutes in a private repository) are built for version tags, and by
+# hand only when "Build macOS installers" is ticked. The Android test runs
+# first; the APK is only attached if it passes.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Build macOS installers
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,13 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: ubuntu-22.04
-            args: ""
-          - platform: windows-latest
-            args: ""
-          - platform: macos-latest
-            args: "--target universal-apple-darwin"
+        platform: ${{ fromJSON((github.ref_type == 'tag' || inputs.macos) && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04","windows-latest"]') }}
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +61,7 @@ jobs:
         with:
           projectPath: apps/desktop
           tauriScript: pnpm tauri
-          args: ${{ matrix.args }}
+          args: ${{ matrix.platform == 'macos-latest' && '--target universal-apple-darwin' || '' }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.run_number) }}
           releaseName: ${{ github.ref_type == 'tag' && format('AppReader {0}', github.ref_name) || format('AppReader dev build {0}', github.run_number) }}
           releaseBody: |
@@ -73,9 +75,12 @@ jobs:
   # secrets ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD if set;
   # otherwise with a new key each build (then uninstall the old app before
   # installing a newer build).
+  android-test:
+    uses: ./.github/workflows/android.yml
+
   android:
-    needs: build
-    if: ${{ !cancelled() }}
+    needs: [build, android-test]
+    if: ${{ !cancelled() && needs.android-test.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Free disk space (three Android targets need room)
