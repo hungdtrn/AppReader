@@ -343,4 +343,48 @@ describe("Android app", { timeout: 600_000 }, () => {
     await eventually(async () => /^status: archived$/m.test(await readFile(join(sync.vaultDir, "books", "How maps lie.md"), "utf8")), "archived on the server", 60_000);
     assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
   });
+  step("A9 the Nearby devices (local network) permission: declared, not asked for while the server is reachable, asked for when it isn't", async () => {
+    // Phones that enforce Android's local network protection block apps
+    // without it (a real phone did: its browser reached the server, the app
+    // couldn't). The emulator doesn't enforce it, so this checks the app's
+    // side: it's declared (so it shows in the app's settings), and the app
+    // asks with Android's prompt when the server can't be reached.
+    const perm = "android.permission.NEARBY_WIFI_DEVICES";
+    const dump = () => shell(`dumpsys package ${PKG}`);
+    assert.ok((await dump()).includes(perm), "declared in the APK");
+    const granted = async () => new RegExp(`${perm}: granted=true`).test(await dump());
+    assert.equal(await granted(), false, "not asked for while the server was reachable");
+    assert.equal(await page.evaluate(() => globalThis.AppReaderAndroid?.localNetworkStatus()), "denied");
+
+    const port = relay.port;
+    await relay.close();
+    await page.locator(".sync-chip").click();
+    const dialog = page.getByRole("dialog", { name: "Sync" });
+    await dialog.getByRole("button", { name: "Sync now" }).click();
+    // Android's own prompt: find Allow on screen and tap it.
+    const bounds = await waitFor(
+      "Android's permission prompt",
+      async () => {
+        await shell("uiautomator dump /sdcard/ui.xml");
+        const xml = await shell("cat /sdcard/ui.xml");
+        const m = /text="Allow"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(xml);
+        return m ? m.slice(1).map(Number) : undefined;
+      },
+      60_000,
+    );
+    await device.screenshot({ path: join(SHOTS, "android-permission-prompt.png") });
+    await shell(`input tap ${Math.round((bounds[0] + bounds[2]) / 2)} ${Math.round((bounds[1] + bounds[3]) / 2)}`);
+    await eventually(granted, "permission granted after tapping Allow");
+    assert.equal(await page.evaluate(() => globalThis.AppReaderAndroid?.localNetworkStatus()), "granted");
+    // Still no server: the app says it's offline.
+    await page.locator('.sync-chip[data-sync-state="warn"]').waitFor({ timeout: 60_000 });
+
+    // The server is back: syncing works again.
+    relay = await startRelay(sync.url, { port });
+    await eventually(async () => {
+      if ((await page.locator('.sync-chip[data-sync-state="ok"]').count()) > 0) return true;
+      await dialog.getByRole("button", { name: "Sync now" }).click().catch(() => {});
+      return false;
+    }, "syncing again", 60_000);
+  });
 });

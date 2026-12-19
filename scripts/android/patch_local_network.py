@@ -1,0 +1,77 @@
+# Adds the "Nearby devices" permission AppReader needs to reach a sync server
+# (or Ollama) on the home network, and a small bridge so the app can ask for
+# it. Phones that enforce Android's local network protection block apps
+# without it (Chrome asks for the same permission).
+#
+# Usage (from apps/desktop): python3 ../../scripts/android/patch_local_network.py
+import pathlib, re, sys
+
+root = pathlib.Path("src-tauri/gen/android/app/src/main")
+manifest = root / "AndroidManifest.xml"
+m = manifest.read_text()
+# Android 13-16: NEARBY_WIFI_DEVICES ("Nearby devices"). Android 17+:
+# ACCESS_LOCAL_NETWORK, in the same "Nearby devices" group.
+perm = (
+    '<uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />\n'
+    '    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />'
+)
+if "NEARBY_WIFI_DEVICES" not in m:
+    if "<application" not in m:
+        sys.exit("patch_local_network: no <application> in AndroidManifest.xml")
+    m = m.replace("<application", perm + "\n    <application", 1)
+    manifest.write_text(m)
+
+acts = list(root.glob("java/**/MainActivity.kt"))
+if len(acts) != 1:
+    sys.exit(f"patch_local_network: expected one MainActivity.kt, found {acts}")
+act = acts[0]
+k = act.read_text()
+if "AppReaderAndroid" in k:
+    print("patch_local_network: already patched")
+    sys.exit(0)
+if not re.search(r"class MainActivity\s*:\s*TauriActivity\(\)", k):
+    sys.exit("patch_local_network: MainActivity doesn't extend TauriActivity()")
+
+imports = ["android.content.pm.PackageManager", "android.os.Build", "android.webkit.JavascriptInterface", "android.webkit.WebView"]
+pkg = re.search(r"^package .*$", k, re.M)
+add = "".join(f"\nimport {i}" for i in imports if f"import {i}\n" not in k + "\n")
+k = k[: pkg.end()] + "\n" + add + k[pkg.end():]
+
+members = '''
+  // AppReader: "Nearby devices" (local network) permission, asked for by the
+  // app when it can't reach a server on the home network.
+  private val localNetworkPermission =
+    if (Build.VERSION.SDK_INT >= 37) "android.permission.ACCESS_LOCAL_NETWORK" else "android.permission.NEARBY_WIFI_DEVICES"
+  @Volatile private var localNetworkAsking = false
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webView.addJavascriptInterface(LocalNetworkBridge(), "AppReaderAndroid")
+  }
+
+  inner class LocalNetworkBridge {
+    @JavascriptInterface
+    fun localNetworkStatus(): String = when {
+      Build.VERSION.SDK_INT < 33 -> "granted"
+      localNetworkAsking -> "asking"
+      checkSelfPermission(localNetworkPermission) == PackageManager.PERMISSION_GRANTED -> "granted"
+      else -> "denied"
+    }
+
+    @JavascriptInterface
+    fun requestLocalNetwork() {
+      if (Build.VERSION.SDK_INT < 33 || localNetworkAsking) return
+      localNetworkAsking = true
+      runOnUiThread { requestPermissions(arrayOf(localNetworkPermission)) { _ -> localNetworkAsking = false } }
+    }
+  }
+'''
+cls = re.search(r"class MainActivity\s*:\s*TauriActivity\(\)\s*(\{)?", k)
+if cls.group(1):
+    # Insert before the class's closing brace (the last one in the file).
+    end = k.rstrip().rfind("}")
+    k = k[:end] + members + "}\n"
+else:
+    k = k[: cls.end()].rstrip() + " {" + members + "}\n" + k[cls.end():]
+act.write_text(k)
+print(f"patch_local_network: permission declared, bridge added to {act}")

@@ -11,6 +11,10 @@ sed -i 's/manifestPlaceholders\["usesCleartextTraffic"\] = "false"/manifestPlace
 ! grep -q 'usesCleartextTraffic"\] = "false"' "$gradle"
 echo "android-patch: http allowed for sync on the local network"
 
+# The "Nearby devices" (local network) permission and the bridge the app
+# uses to ask for it (scripts/android/patch_local_network.py).
+python3 ../../scripts/android/patch_local_network.py
+
 # `--e2e` (CI tests only): mark release builds debuggable, so the tests can
 # read the app's files (adb run-as) and inspect its web view. Release
 # settings otherwise stay as people get them.
