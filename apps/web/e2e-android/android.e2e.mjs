@@ -358,9 +358,11 @@ describe("Android app", { timeout: 600_000 }, () => {
 
     const port = relay.port;
     await relay.close();
-    await page.locator(".sync-chip").click();
+    // Background syncing notices the server is gone and asks on its own
+    // (the prompt then covers the page); otherwise Sync now makes it ask.
     const dialog = page.getByRole("dialog", { name: "Sync" });
-    await dialog.getByRole("button", { name: "Sync now" }).click();
+    await page.locator(".sync-chip").click({ timeout: 5_000 }).catch(() => {});
+    await dialog.getByRole("button", { name: "Sync now" }).click({ timeout: 5_000 }).catch(() => {});
     // Android's own prompt: find Allow on screen and tap it.
     const bounds = await waitFor(
       "Android's permission prompt",
@@ -383,7 +385,8 @@ describe("Android app", { timeout: 600_000 }, () => {
     relay = await startRelay(sync.url, { port });
     await eventually(async () => {
       if ((await page.locator('.sync-chip[data-sync-state="ok"]').count()) > 0) return true;
-      await dialog.getByRole("button", { name: "Sync now" }).click().catch(() => {});
+      await page.locator(".sync-chip").click({ timeout: 5_000 }).catch(() => {});
+      await dialog.getByRole("button", { name: "Sync now" }).click({ timeout: 5_000 }).catch(() => {});
       return false;
     }, "syncing again", 60_000);
   });
