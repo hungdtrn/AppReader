@@ -6,15 +6,30 @@
 //   PUT    /api/files/<path>             upload (X-Base-Rev, X-Content-Hash)
 //   DELETE /api/files/<path>             delete (X-Base-Rev)
 //   GET    /api/events                   a stream of "rev: N" lines when something changes
-//   GET/POST /api/devices, DELETE /api/devices/<id>   admin key only
 //   POST   /api/articles                 save a web page ({ url, html?, title?, tags? })
 //   GET    /api/articles?url=…           is this page saved?
 //
-// Device requests carry "Authorization: Bearer <device token>".
+// Accounts (invite-only; see accounts.ts):
+//   POST   /api/auth/signup              { invite, username, password, device } → { token, user }
+//   POST   /api/auth/login               { username, password, device } → { token, user }
+//   POST   /api/auth/reset               { username, code, password, device } → { token, user }
+//   POST   /api/auth/logout              signs this device out
+//   GET    /api/me                       you and your signed-in devices
+//   DELETE /api/me/sessions/<id>         sign one of your devices out
+//   POST   /api/me/password              { current, password } (other devices are signed out)
+//   GET    /api/admin/users              admins only, like everything under /api/admin
+//   POST   /api/admin/invites            { admin?, days? } → { id, code, expires }
+//   GET    /api/admin/invites, DELETE /api/admin/invites/<id>
+//   POST   /api/admin/users/<id>/reset   → { code, expires }: a one-time password reset code
+//   POST   /api/admin/users/<id>/disable { disabled }
+//
+// Requests carry "Authorization: Bearer <key>", the key this device got when
+// it signed in. Each key reaches only its own user's vault.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { decodeSyncPath } from "@appreader/core/sync/paths";
+import { Accounts, type User } from "./accounts";
 import { type ArticleOptions, ArticleService, articleErrorStatus } from "./articles";
 import { type FileRecord, type Store, SyncError } from "./store";
 
@@ -34,7 +49,7 @@ const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Base-Rev, X-Content-Hash",
-  "Access-Control-Expose-Headers": "X-Rev, X-Content-Hash, X-Server-Id",
+  "Access-Control-Expose-Headers": "X-Rev, X-Content-Hash, X-Server-Id, Retry-After",
   "Access-Control-Max-Age": "600",
 };
 
@@ -79,10 +94,46 @@ async function readJson(req: IncomingMessage, max = 64 * 1024): Promise<Record<s
   }
 }
 
-export function createSyncServer(store: Store, opts: ServerOptions = {}): Server & { stopBackground: () => void } {
+/** Who made a request, and the vault it reaches. */
+interface Caller {
+  store: Store;
+  name: string;
+  user?: User;
+  sessionId?: string;
+}
+
+const clientAddress = (req: IncomingMessage) => req.socket.remoteAddress ?? "";
+
+const publicUser = (u: User) => ({ id: u.id, username: u.username, admin: u.admin });
+
+/**
+ * The sync server. With `Accounts`, people sign in and each reaches only
+ * their own vault. With a single `Store` (tests), device keys made with
+ * `store.addDevice` reach that one vault.
+ */
+export function createSyncServer(source: Store | Accounts, opts: ServerOptions = {}): Server & { stopBackground: () => void } {
   const log = opts.log ?? (() => {});
   const streams = new Set<ServerResponse>();
-  const articles = new ArticleService(store, opts.articles);
+  const accounts = source instanceof Accounts ? source : null;
+  const single = source instanceof Accounts ? null : source;
+  const articleServices = new WeakMap<Store, ArticleService>();
+  const articlesFor = (store: Store) => {
+    let a = articleServices.get(store);
+    if (!a) articleServices.set(store, (a = new ArticleService(store, opts.articles)));
+    return a;
+  };
+
+  const identify = async (req: IncomingMessage): Promise<Caller | null> => {
+    const token = bearer(req);
+    if (!token) return null;
+    if (single) {
+      const device = single.device(token);
+      return device ? { store: single, name: device.name } : null;
+    }
+    const who = accounts!.identify(token);
+    if (!who) return null;
+    return { store: await accounts!.store(who.user.id), name: `${who.user.username}/${who.session.name}`, user: who.user, sessionId: who.session.id };
+  };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -95,34 +146,93 @@ export function createSyncServer(store: Store, opts: ServerOptions = {}): Server
       return;
     }
     if (path === "/api/info" && req.method === "GET") {
-      return send(res, 200, { app: "appreader-sync", version: 1, serverId: store.serverId, latest: store.latestRev() });
+      // With this device's key: its vault's id and revision (sync needs them).
+      const caller = await identify(req);
+      const base = caller
+        ? { serverId: caller.store.serverId, latest: caller.store.latestRev() }
+        : { serverId: accounts ? accounts.serverId : single!.serverId, latest: accounts ? 0 : single!.latestRev() };
+      return send(res, 200, {
+        app: "appreader-sync",
+        version: accounts ? 2 : 1,
+        ...base,
+        accounts: !!accounts,
+        ...(accounts ? { needsSetup: accounts.needsSetup() } : {}),
+        ...(caller?.user ? { user: publicUser(caller.user) } : {}),
+      });
     }
 
-    // Devices: admin key only.
     if (path === "/api/devices" || path.startsWith("/api/devices/")) {
-      const key = bearer(req);
-      if (!key || !store.isAdmin(key)) return send(res, 401, { error: "unauthorized", message: "This needs the server's admin key." });
-      if (path === "/api/devices" && req.method === "GET") return send(res, 200, { devices: store.listDevices() });
-      if (path === "/api/devices" && req.method === "POST") {
-        const body = await readJson(req);
-        const name = typeof body.name === "string" ? body.name : "Device";
-        const device = store.addDevice(name);
-        log(`device added: ${device.name} (${device.id})`);
-        return send(res, 201, device);
-      }
-      const id = path.slice("/api/devices/".length);
-      if (req.method === "DELETE" && id) {
-        const ok = store.revokeDevice(decodeURIComponent(id));
-        if (ok) log(`device revoked: ${id}`);
-        return ok ? send(res, 200, { revoked: true }) : send(res, 404, { error: "not_found", message: "No such device." });
-      }
-      return send(res, 405, { error: "method_not_allowed" });
+      return send(res, 410, { error: "accounts", message: "This sync server now uses accounts. Update AppReader, then sign in." });
     }
 
-    // Everything else: a device token (E12).
-    const token = bearer(req);
-    const device = token ? store.device(token) : null;
-    if (!device) return send(res, 401, { error: "unauthorized", message: "Unknown or revoked device key." });
+    if (accounts && req.method === "POST" && (path === "/api/auth/signup" || path === "/api/auth/login" || path === "/api/auth/reset")) {
+      const body = await readJson(req);
+      const address = clientAddress(req);
+      const done =
+        path === "/api/auth/signup"
+          ? await accounts.signUp({ invite: body.invite, username: body.username, password: body.password, device: body.device }, address)
+          : path === "/api/auth/login"
+            ? await accounts.signIn({ username: body.username, password: body.password, device: body.device }, address)
+            : await accounts.resetPassword({ username: body.username, code: body.code, password: body.password, device: body.device }, address);
+      log(`${path.slice("/api/auth/".length)}: ${done.user.username}`);
+      return send(res, path === "/api/auth/signup" ? 201 : 200, { token: done.token, user: publicUser(done.user) });
+    }
+
+    // Everything else: a signed-in device (E12).
+    const caller = await identify(req);
+    if (!caller) return send(res, 401, { error: "unauthorized", message: accounts ? "Signed out: sign in again." : "Unknown or revoked device key." });
+    const store = caller.store;
+
+    if (accounts && caller.user && caller.sessionId) {
+      const user = caller.user;
+      if (path === "/api/auth/logout" && req.method === "POST") {
+        accounts.endSession(user.id, caller.sessionId);
+        return send(res, 200, { signedOut: true });
+      }
+      if (path === "/api/me" && req.method === "GET") {
+        return send(res, 200, { user: publicUser(user), sessions: accounts.sessions(user.id).map((x) => ({ ...x, current: x.id === caller.sessionId })) });
+      }
+      if (path.startsWith("/api/me/sessions/") && req.method === "DELETE") {
+        const ok = accounts.endSession(user.id, decodeURIComponent(path.slice("/api/me/sessions/".length)));
+        return ok ? send(res, 200, { signedOut: true }) : send(res, 404, { error: "not_found", message: "No such device." });
+      }
+      if (path === "/api/me/password" && req.method === "POST") {
+        const body = await readJson(req);
+        await accounts.changePassword(user.id, caller.sessionId, body.current, body.password);
+        return send(res, 200, { changed: true });
+      }
+      if (path.startsWith("/api/admin/")) {
+        if (!user.admin) return send(res, 403, { error: "forbidden", message: "Only the server's admins can do that." });
+        const rest = path.slice("/api/admin/".length);
+        if (rest === "users" && req.method === "GET") {
+          return send(res, 200, { users: accounts.listUsers().map((u) => ({ ...publicUser(u), disabled: u.disabled, claimed: u.claimed, created: u.created, devices: u.devices, lastSeen: u.lastSeen })) });
+        }
+        if (rest === "invites" && req.method === "GET") return send(res, 200, { invites: accounts.listInvites() });
+        if (rest === "invites" && req.method === "POST") {
+          const body = await readJson(req);
+          const invite = accounts.createInvite(user.id, { admin: body.admin === true, days: typeof body.days === "number" ? body.days : undefined });
+          log(`invite made by ${user.username}${invite.admin ? " (admin)" : ""}`);
+          return send(res, 201, invite);
+        }
+        if (rest.startsWith("invites/") && req.method === "DELETE") {
+          const ok = accounts.cancelInvite(decodeURIComponent(rest.slice("invites/".length)));
+          return ok ? send(res, 200, { cancelled: true }) : send(res, 404, { error: "not_found", message: "No such invite." });
+        }
+        const m = /^users\/([^/]+)\/(reset|disable)$/.exec(rest);
+        if (m && req.method === "POST") {
+          const id = decodeURIComponent(m[1]!);
+          if (m[2] === "reset") {
+            const reset = accounts.createResetCode(id);
+            return reset ? send(res, 201, reset) : send(res, 404, { error: "not_found", message: "No such user." });
+          }
+          const body = await readJson(req);
+          if (id === user.id) return send(res, 400, { error: "self", message: "You can't turn off your own account." });
+          const ok = accounts.setDisabled(id, body.disabled !== false);
+          return ok ? send(res, 200, { disabled: body.disabled !== false }) : send(res, 404, { error: "not_found", message: "No such user." });
+        }
+        return send(res, 404, { error: "not_found", message: "Unknown endpoint." });
+      }
+    }
 
     if (path === "/api/changes" && req.method === "GET") {
       const since = Number(url.searchParams.get("since") ?? "0");
@@ -146,11 +256,12 @@ export function createSyncServer(store: Store, opts: ServerOptions = {}): Server
     if (path === "/api/articles") {
       try {
         if (req.method === "GET") {
-          const found = await articles.find(url.searchParams.get("url") ?? "");
+          const found = await articlesFor(store).find(url.searchParams.get("url") ?? "");
           return send(res, 200, found ? { saved: true, id: found.id, title: found.title, notePath: found.notePath, source: found.source } : { saved: false });
         }
         if (req.method === "POST") {
           const length = Number(req.headers["content-length"] ?? NaN);
+          const articles = articlesFor(store);
           if (Number.isFinite(length) && length > articles.maxPageBytes) throw new SyncError(413, "too_large", "That page is too large to save.");
           const body = await readJson(req, articles.maxPageBytes);
           if (typeof body.url !== "string") return send(res, 400, { error: "bad_url", message: "Send the page's url." });
@@ -160,7 +271,7 @@ export function createSyncServer(store: Store, opts: ServerOptions = {}): Server
             title: typeof body.title === "string" ? body.title : undefined,
             tags: Array.isArray(body.tags) ? (body.tags as string[]) : undefined,
           });
-          if (!saved.duplicate) log(`article saved by ${device.name}: ${saved.source}`);
+          if (!saved.duplicate) log(`article saved by ${caller.name}: ${saved.source}`);
           return send(res, saved.duplicate ? 200 : 201, { id: saved.id, title: saved.title, source: saved.source, notePath: saved.notePath, duplicate: saved.duplicate });
         }
       } catch (e) {
@@ -221,7 +332,8 @@ export function createSyncServer(store: Store, opts: ServerOptions = {}): Server
       if (e instanceof SyncError) {
         // Drain an unread upload so the client sees the answer, not a reset.
         if (!req.complete) req.resume();
-        return send(res, e.status, { error: e.code, message: e.message, current: recordJson(e.current) });
+        const retry = (e as SyncError & { retryAfter?: number }).retryAfter;
+        return send(res, e.status, { error: e.code, message: e.message, current: recordJson(e.current) }, retry ? { "Retry-After": String(retry) } : {});
       }
       log(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       send(res, 500, { error: "internal", message: "Server error." });
@@ -230,10 +342,14 @@ export function createSyncServer(store: Store, opts: ServerOptions = {}): Server
 
   // Changes made directly in the folder (E5), and keep-alives for event streams.
   const scanTimer = setInterval(() => {
-    store.scan().then(
-      ({ changed }) => changed && log(`scan: ${changed} change(s) found on disk`),
-      (e) => log(`scan failed: ${e}`),
-    );
+    void (async () => {
+      for (const store of accounts ? await accounts.openStores() : [single!]) {
+        await store.scan().then(
+          ({ changed }) => changed && log(`scan: ${changed} change(s) found on disk`),
+          (e) => log(`scan failed: ${e}`),
+        );
+      }
+    })();
   }, opts.scanIntervalMs ?? 60_000);
   const beat = setInterval(() => {
     for (const s of streams) s.write(": keep-alive\n\n");

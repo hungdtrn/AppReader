@@ -10,6 +10,12 @@ export interface RemoteRecord {
   deleted: boolean;
 }
 
+export interface AccountUser {
+  id: string;
+  username: string;
+  admin: boolean;
+}
+
 export interface ServerInfo {
   serverId: string;
   latest: number;
@@ -138,7 +144,7 @@ export class SyncClient {
     }
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
-      throw new SyncTransportError("auth", "The sync server doesn't accept this device's key. Add the device again.", res.status);
+      throw new SyncTransportError("auth", "This device was signed out of the sync server. Sign in again.", res.status);
     }
     if (res.status >= 500) {
       await res.body?.cancel();
@@ -165,20 +171,25 @@ export class SyncClient {
     });
   }
 
-  /** Adds a device with the server's admin key; returns this device's own key. */
-  static async addDevice(
+  /**
+   * Signs in to an account, creates one with an invite code, or sets a new
+   * password with a reset code. Returns this device's own key and the user.
+   * Throws a SyncTransportError whose message is the server's explanation.
+   */
+  static async account(
     url: string,
-    adminKey: string,
-    name: string,
+    action: "login" | "signup" | "reset",
+    body: { username: string; password: string; device: string; invite?: string; code?: string },
     doFetch: typeof fetch = (...a) => fetch(...a),
     limitMs = DEFAULT_TIMEOUTS.baseMs,
-  ): Promise<{ id: string; token: string }> {
+  ): Promise<{ token: string; user: AccountUser }> {
+    const base = url.replace(/\/+$/, "");
     let res: Response;
     try {
-      res = await doFetch(`${url.replace(/\/+$/, "")}/api/devices`, {
+      res = await doFetch(`${base}/api/auth/${action}`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(limitMs),
       });
     } catch (e) {
@@ -187,10 +198,19 @@ export class SyncClient {
       }
       throw unreachable(url, e);
     }
-    if (res.status === 401) throw new SyncTransportError("auth", "The server doesn't accept that admin key.", 401);
-    const body = (await res.json().catch(() => ({}))) as { id?: string; token?: string };
-    if (!res.ok || !body.token || !body.id) throw new SyncTransportError("protocol", "That address isn't an AppReader sync server.", res.status);
-    return { id: body.id, token: body.token };
+    const answer = (await res.json().catch(() => ({}))) as { token?: string; user?: AccountUser; message?: string };
+    if (res.status === 404) throw new SyncTransportError("protocol", "That sync server has no accounts yet: update it to the latest version.", 404);
+    if (res.status >= 500) throw new SyncTransportError("server", `The sync server had an error (${res.status}).`, res.status);
+    if (!res.ok) throw new SyncTransportError("auth", answer.message ?? `The sync server refused (${res.status}).`, res.status);
+    if (!answer.token || !answer.user) throw new SyncTransportError("protocol", "That address isn't an AppReader sync server.", res.status);
+    return { token: answer.token, user: answer.user };
+  }
+
+  /** Signs this device out (its key stops working). Best effort. */
+  async signOut(): Promise<void> {
+    await this.call("/api/auth/logout", { method: "POST" }, this.limitFor(), async (res) => {
+      await res.body?.cancel();
+    }).catch(() => {});
   }
 
   /**

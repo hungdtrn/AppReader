@@ -17,7 +17,6 @@ let dataDir: string;
 let store: Store;
 let server: ReturnType<typeof createSyncServer>;
 let base: string;
-let admin: string;
 let token: string;
 
 async function start(opts: { maxFileBytes?: number } = {}) {
@@ -63,9 +62,7 @@ async function changes(since = 0, limit?: number) {
 beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), "appreader-sync-"));
   await start();
-  admin = store.ensureAdminKey()!;
-  const res = await fetch(`${base}/api/devices`, { method: "POST", headers: { ...auth(admin), "Content-Type": "application/json" }, body: JSON.stringify({ name: "Laptop" }) });
-  token = ((await res.json()) as any).token;
+  token = store.addDevice("Laptop").token;
 });
 
 afterEach(async () => {
@@ -73,28 +70,21 @@ afterEach(async () => {
   await fsp.rm(dataDir, { recursive: true, force: true });
 });
 
-describe("devices and keys (E12)", () => {
-  it("needs a device key; the admin key only adds devices; a revoked device is refused", async () => {
+describe("device keys (E12)", () => {
+  it("needs a known device key; a revoked device is refused; the old device API says to update", async () => {
     expect((await fetch(`${base}/api/changes`)).status).toBe(401);
     expect((await fetch(`${base}/api/changes`, { headers: auth("nope") })).status).toBe(401);
-    expect((await fetch(`${base}/api/changes`, { headers: auth(admin) })).status).toBe(401);
-    expect((await fetch(`${base}/api/devices`, { headers: auth(token) })).status).toBe(401);
     expect((await fetch(`${base}/api/changes`, { headers: auth() })).status).toBe(200);
-    const list = (await (await fetch(`${base}/api/devices`, { headers: auth(admin) })).json()) as any;
-    expect(list.devices.map((d: any) => d.name)).toEqual(["Laptop"]);
-    expect(JSON.stringify(list)).not.toContain(token);
-    const del = await fetch(`${base}/api/devices/${list.devices[0].id}`, { method: "DELETE", headers: auth(admin) });
-    expect(del.status).toBe(200);
+    expect((await fetch(`${base}/api/devices`, { method: "POST", headers: auth() })).status).toBe(410);
+    store.revokeDevice(store.listDevices()[0]!.id);
     expect((await fetch(`${base}/api/changes`, { headers: auth() })).status).toBe(401);
   });
 
-  it("the admin key is created once; the server id survives a restart", async () => {
-    expect(store.ensureAdminKey()).toBeNull();
+  it("the server id survives a restart", async () => {
     const id = store.serverId;
     await stop();
     await start();
     expect(store.serverId).toBe(id);
-    expect(store.isAdmin(admin)).toBe(true);
     const info = (await (await fetch(`${base}/api/info`)).json()) as any;
     expect(info.serverId).toBe(id);
   });

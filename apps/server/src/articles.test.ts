@@ -52,9 +52,7 @@ beforeEach(async () => {
   server = createSyncServer(store, { scanIntervalMs: 3_600_000, articles: { maxPageBytes: 200_000 } });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const admin = store.ensureAdminKey()!;
-  const res = await fetch(`${base}/api/devices`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "Browser extension" }) });
-  token = ((await res.json()) as { token: string }).token;
+  token = store.addDevice("Browser extension").token;
   hits.length = 0;
 });
 

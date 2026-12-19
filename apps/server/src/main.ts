@@ -1,14 +1,17 @@
 // Starts the AppReader sync server.
 //
-//   node dist/server.mjs                 serve (DATA_DIR, PORT, HOST, MAX_FILE_MB, SCAN_SECONDS)
-//   node dist/server.mjs reset-admin-key print a new admin key (the old one stops working)
-//   node dist/server.mjs devices         list the devices added
-//   node dist/server.mjs revoke <id>     revoke one device's key (a lost phone)
+//   node dist/server.mjs                     serve (DATA_DIR, PORT, HOST, MAX_FILE_MB, SCAN_SECONDS)
+//   node dist/server.mjs invite [--admin]    print an invite code (valid 7 days)
+//   node dist/server.mjs users               list accounts
+//   node dist/server.mjs reset-password <username>   print a one-time reset code
+//   node dist/server.mjs disable|enable <username>   turn an account off (signs it out) or on
+//   node dist/server.mjs setup-code          a new setup code, while nobody administers the server
 //
-// On first start the admin key is printed once. Use it in the app's Sync
-// settings to add each device; each device gets its own key.
+// Accounts are invite-only. On first start a setup code is printed: enter it
+// in AppReader → Sync → Create account to make the first (admin) account.
+// Admins then make invite codes for others, in the app or with "invite".
 
-import { Store } from "./store";
+import { Accounts } from "./accounts";
 import { createSyncServer } from "./server";
 
 const dataDir = process.env.DATA_DIR ?? "./data";
@@ -20,35 +23,65 @@ const scanIntervalMs = Number(process.env.SCAN_SECONDS ?? 60) * 1000;
 
 const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
 
+const COMMANDS = ["invite", "users", "reset-password", "disable", "enable", "setup-code"];
+
 async function main() {
   const command = process.argv[2];
-  if (command === "reset-admin-key" || command === "devices" || command === "revoke") {
+  if (command && COMMANDS.includes(command)) {
     // Safe while the server runs (e.g. docker compose exec).
-    const store = await Store.open({ dataDir, maxFileBytes, maintenance: true });
-    if (command === "reset-admin-key") console.log(`New admin key: ${store.resetAdminKey()}`);
-    else if (command === "revoke") console.log(store.revokeDevice(process.argv[3] ?? "") ? "Revoked." : "No device with that id (see: devices).");
-    else for (const d of store.listDevices()) console.log(`${d.id}  ${d.name}  last seen ${d.lastSeen ? new Date(d.lastSeen).toISOString() : "never"}`);
-    store.close();
+    const accounts = await Accounts.open({ dataDir, maxFileBytes, maintenance: true });
+    try {
+      const arg = process.argv[3] ?? "";
+      if (command === "invite") {
+        const inv = accounts.createInvite(null, { admin: process.argv.includes("--admin") });
+        console.log(`Invite code${inv.admin ? " (makes an admin)" : ""}: ${inv.code}\nValid until ${new Date(inv.expires!).toISOString()}.`);
+      } else if (command === "users") {
+        for (const u of accounts.listUsers())
+          console.log(`${u.username}${u.admin ? " (admin)" : ""}${u.disabled ? " (off)" : ""}${u.claimed ? "" : " (not claimed yet)"}  ${u.devices} device(s)  last seen ${u.lastSeen ? new Date(u.lastSeen).toISOString() : "never"}`);
+      } else if (command === "setup-code") {
+        const code = accounts.setupCode();
+        console.log(code ? `Setup code: ${code}` : "The server already has an admin: make invites with \"invite\".");
+      } else {
+        const user = accounts.findUser(arg);
+        if (!user) {
+          console.error(`No account named “${arg}” (see: users).`);
+          process.exitCode = 1;
+        } else if (command === "reset-password") {
+          const r = accounts.createResetCode(user.id)!;
+          console.log(`Reset code for ${user.username}: ${r.code}\nValid 24 hours. In AppReader → Sync → Forgot password, enter it with a new password.`);
+        } else {
+          accounts.setDisabled(user.id, command === "disable");
+          console.log(command === "disable" ? `${user.username} is off and signed out everywhere.` : `${user.username} is on again.`);
+        }
+      }
+    } finally {
+      await accounts.close();
+    }
     return;
   }
   if (command) {
-    console.error(`Unknown command “${command}”. Commands: reset-admin-key, devices, revoke <id> (none: run the server).`);
+    console.error(`Unknown command “${command}”. Commands: ${COMMANDS.join(", ")} (none: run the server).`);
     process.exit(2);
   }
-  const store = await Store.open({ dataDir, maxFileBytes });
-  const admin = store.ensureAdminKey();
-  if (admin) {
-    console.log("\n  AppReader sync server: first start.");
-    console.log(`  Admin key (shown once; keep it safe): ${admin}`);
-    console.log("  Enter it in AppReader → Sync to add a device.\n");
+  const accounts = await Accounts.open({ dataDir, maxFileBytes });
+  if (accounts.needsSetup()) {
+    if (accounts.hasSetupCode() && accounts.listUsers().some((u) => !u.claimed)) {
+      console.log("\n  AppReader sync server: now with accounts.");
+      console.log("  Your vault and devices were kept. To claim them, in AppReader → Sync → Create account,");
+      console.log("  enter your old admin key as the invite code, and choose a username and password.\n");
+    } else {
+      const code = accounts.setupCode();
+      console.log("\n  AppReader sync server: no admin yet.");
+      console.log(`  Setup code: ${code}`);
+      console.log("  In AppReader → Sync → Create account, enter it as the invite code to make the first (admin) account.\n");
+    }
   }
-  const server = createSyncServer(store, { log, scanIntervalMs });
-  server.listen(port, host, () => log(`listening on http://${host}:${port}, vault at ${store.vaultDir}, revision ${store.latestRev()}`));
+  const server = createSyncServer(accounts, { log, scanIntervalMs });
+  server.listen(port, host, () => log(`listening on http://${host}:${port}, data in ${dataDir}, ${accounts.listUsers().length} account(s)`));
   const stop = () => {
     log("stopping");
     server.close(() => {
-      store.close();
-      process.exit(0);
+      void accounts.close().then(() => process.exit(0));
     });
     server.closeAllConnections();
   };

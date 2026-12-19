@@ -109,8 +109,8 @@ describe("sync time limits", () => {
     await failsOffline(client.put("notes/a.md", 0, data, await sha256Hex(data)), 3_000);
   });
 
-  it("T5 adding a device to a server that never answers fails", async () => {
-    await failsOffline(SyncClient.addDevice(await blackHole(), "ar_admin_x", "Phone", undefined, 400), 3_000);
+  it("T5 signing in to a server that never answers fails", async () => {
+    await failsOffline(SyncClient.account(await blackHole(), "login", { username: "me", password: "x", device: "Phone" }, undefined, 400), 3_000);
   });
 
   it("T6 the limit grows with the amount of data, so big files on slow links aren't cut off", async () => {

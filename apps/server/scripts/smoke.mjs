@@ -1,5 +1,5 @@
-// Starts the built server (dist/server.mjs) the way Docker does, adds a
-// device, saves a page, and downloads it: catches bundling problems that the
+// Starts the built server (dist/server.mjs) the way Docker does, signs up
+// with the setup code, saves a page, and downloads it: catches bundling problems that the
 // unit tests (which run the sources) can't see.
 //   pnpm build && pnpm smoke
 import { spawn } from "node:child_process";
@@ -32,9 +32,16 @@ for (;;) {
   if (Date.now() > deadline) await fail("the server didn't start");
   await new Promise((r) => setTimeout(r, 200));
 }
-const admin = /ar_admin_[\w-]+/.exec(out)?.[0];
-if (!admin) await fail("no admin key printed");
-const dev = await (await fetch(`${base}/api/devices`, { method: "POST", headers: { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" }, body: '{"name":"smoke"}' })).json();
+const setup = /Setup code: (\S+)/.exec(out)?.[1];
+if (!setup) await fail("no setup code printed");
+const signup = await fetch(`${base}/api/auth/signup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ invite: setup, username: "smoke", password: "smoke test pw", device: "smoke" }) });
+const dev = await signup.json();
+if (signup.status !== 201) await fail(`signing up answered ${signup.status}: ${JSON.stringify(dev)}`);
+// The maintenance commands work next to the running server.
+const { execFileSync } = await import("node:child_process");
+const cli = (...args) => execFileSync(process.execPath, [new URL("../dist/server.mjs", import.meta.url).pathname, ...args], { env: { ...process.env, DATA_DIR: dir } }).toString();
+if (!/Invite code: \S+/.test(cli("invite"))) await fail("the invite command printed no code");
+if (!/smoke \(admin\)/.test(cli("users"))) await fail("the users command doesn't list the admin");
 const para = Array.from({ length: 10 }, (_, i) => `<p>Paragraph ${i}: a map leaves things out so you can see what matters.</p>`).join("");
 const res = await fetch(`${base}/api/articles`, {
   method: "POST",
@@ -47,4 +54,4 @@ const file = await fetch(`${base}/api/files/${saved.source.split("/").map(encode
 if (!(await file.text()).includes("Paragraph 9")) await fail("the saved page doesn't download");
 server.kill();
 await rm(dir, { recursive: true, force: true });
-console.log("smoke test passed: the built server starts, adds a device, saves and serves a page");
+console.log("smoke test passed: the built server starts, signs up, saves and serves a page");
