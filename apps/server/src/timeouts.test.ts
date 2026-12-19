@@ -148,6 +148,16 @@ describe("sync time limits", () => {
     expect(e.message).toMatch(/went quiet/);
   });
 
+  it("T9 a network layer that ignores cancelling (never answers, never fails) still can't hang a request", async () => {
+    const deaf: typeof fetch = () => new Promise<Response>(() => {});
+    const client = new SyncClient({ url, token: "x", fetch: deaf, timeouts: quick });
+    const events: string[] = [];
+    const logged = new SyncClient({ url, token: "x", fetch: deaf, timeouts: quick, onEvent: (e) => events.push(e) });
+    await failsOffline(client.info(), 3_000);
+    await failsOffline(logged.changes(0), 3_000);
+    expect(events).toEqual(["GET /api/changes …", "GET /api/changes timed out"]);
+  });
+
   it("T8 a stuck sync ends, and the next one works once the server answers again", async () => {
     // The phone case: requests go to a dead connection for a while, then the
     // server is reachable again. The run must end with "offline", and the

@@ -55,6 +55,12 @@ export async function ensureLocalNetwork(): Promise<boolean> {
   return b.localNetworkStatus() === "granted";
 }
 
+/** Adds to the sync log (sync-service.ts), if there is one. */
+const note = (event: string) => {
+  const log = (globalThis as { appreaderSyncLog?: string[] }).appreaderSyncLog;
+  if (log) log.push(`${new Date().toTimeString().slice(0, 8)} net: ${event}`);
+};
+
 const hostOf = (input: RequestInfo | URL) => {
   try {
     return new URL(input instanceof Request ? input.url : String(input)).hostname;
@@ -73,7 +79,10 @@ export const netFetch: typeof fetch = async (input, init) => {
     return await send();
   } catch (e) {
     if (!local || init?.signal?.aborted || !bridge() || bridge()!.localNetworkStatus() === "granted") throw e;
-    if (!(await ensureLocalNetwork())) throw new LocalNetworkDenied();
+    note(`failed without the local network permission (${e instanceof Error ? e.message : String(e)}); asking`);
+    const ok = await ensureLocalNetwork();
+    note(`permission ${ok ? "granted" : "not granted"}`);
+    if (!ok) throw new LocalNetworkDenied();
     return send();
   }
 };

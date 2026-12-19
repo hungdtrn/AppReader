@@ -58,6 +58,8 @@ export interface SyncClientOptions {
    * sync stuck forever. Tests shorten them.
    */
   timeouts?: Partial<SyncTimeouts>;
+  /** Called as requests start and end, for a short diagnostic log. */
+  onEvent?: (event: string) => void;
 }
 
 export interface SyncTimeouts {
@@ -99,10 +101,21 @@ export class SyncClient {
       timedOut = true;
       deadline.abort();
     }, limitMs);
+    // Racing the deadline too: some fetch versions don't end a request when
+    // it's cancelled, and a sync must never wait forever.
+    let giveUp: (e: unknown) => void = () => {};
+    const gaveUp = new Promise<never>((_, reject) => (giveUp = reject));
+    deadline.signal.addEventListener("abort", () => giveUp(new Error("time limit")));
+    const what = `${init.method ?? "GET"} ${path.split("?")[0]}`;
+    this.opts.onEvent?.(`${what} …`);
     try {
-      const res = await this.request(path, { ...init, signal: deadline.signal });
-      return await use(res);
+      const work = (async () => use(await this.request(path, { ...init, signal: deadline.signal })))();
+      work.catch(() => {}); // after giving up, a late failure is expected
+      const out = await Promise.race([work, gaveUp]);
+      this.opts.onEvent?.(`${what} ok`);
+      return out;
     } catch (e) {
+      this.opts.onEvent?.(`${what} ${timedOut ? "timed out" : `failed: ${e instanceof Error ? e.message : String(e)}`}`);
       if (timedOut) {
         throw new SyncTransportError("offline", `The sync server at ${hostOf(this.base)} stopped answering (no reply in ${Math.round(limitMs / 1000)} s).`);
       }

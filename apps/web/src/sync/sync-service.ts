@@ -5,6 +5,18 @@
 
 import { ObservedFS, type Vault } from "@appreader/core";
 import { SyncClient, SyncEngine, SyncTransportError, type SyncResult } from "@appreader/core/sync";
+
+/**
+ * The last sync requests, newest last: `globalThis.appreaderSyncLog` in the
+ * developer console (and printed by the phone tests when they fail).
+ */
+const SYNC_LOG: string[] = [];
+(globalThis as { appreaderSyncLog?: string[] }).appreaderSyncLog = SYNC_LOG;
+function syncLog(event: string) {
+  const t = new Date();
+  SYNC_LOG.push(`${t.toTimeString().slice(0, 8)}.${String(t.getMilliseconds()).padStart(3, "0")} ${event}`);
+  if (SYNC_LOG.length > 60) SYNC_LOG.splice(0, SYNC_LOG.length - 60);
+}
 import { netFetch } from "../platform/net";
 
 export interface SyncSettings {
@@ -109,7 +121,7 @@ export class SyncService {
     if (!key) throw new Error("Enter the admin key or a device key.");
     const name = deviceName.trim() || defaultDeviceName();
     const token = key.startsWith("ar_admin_") ? (await SyncClient.addDevice(url, key, name, netFetch)).token : key;
-    const client = new SyncClient({ url, token, fetch: netFetch });
+    const client = new SyncClient({ url, token, fetch: netFetch, onEvent: syncLog });
     await client.info();
     await client.changes(0, 1); // checks the key
     this.stop();
@@ -161,11 +173,13 @@ export class SyncService {
     this.running = true;
     this.update({ running: true });
     let result: SyncResult;
+    syncLog("sync requested");
     try {
       result = await this.engine.sync(opts);
     } finally {
       this.running = false;
     }
+    syncLog(`sync ${result.status}${result.error ? `: ${result.error.message}` : ""}`);
     if (this.disposed) return result;
     const last = { ...result, at: Date.now() };
     try {
@@ -219,7 +233,7 @@ export class SyncService {
 
   private start() {
     if (!this.settings || this.disposed) return;
-    this.client = new SyncClient({ url: this.settings.url, token: this.settings.token, fetch: netFetch });
+    this.client = new SyncClient({ url: this.settings.url, token: this.settings.token, fetch: netFetch, onEvent: syncLog });
     this.engine = this.makeEngine(this.client);
     void this.syncNow();
 

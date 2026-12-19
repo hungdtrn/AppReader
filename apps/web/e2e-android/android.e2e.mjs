@@ -191,7 +191,10 @@ const step = (name, fn) =>
         .slice(-60)
         .join("\n");
       log(`${name} logcat:\n${logcat}`);
-      log(`${name} failed. Screen text:\n${text}\nPage problems: ${JSON.stringify(problems)}\nConsole:\n${consoleLog.slice(-30).join("\n")}\nProbe: ${probe}`);
+      const syncLog = await page
+        .evaluate(() => (globalThis.appreaderSyncLog ?? []).join("\n"))
+        .catch((e) => `unavailable: ${e.message}`);
+      log(`${name} failed. Screen text:\n${text}\nPage problems: ${JSON.stringify(problems)}\nConsole:\n${consoleLog.slice(-30).join("\n")}\nSync log:\n${syncLog}\nProbe: ${probe}`);
       await mkdir(SHOTS, { recursive: true });
       await device.screenshot({ path: join(SHOTS, `${name.replace(/[^\w]+/g, "-")}.png`) }).catch(() => {});
       throw e;
@@ -240,10 +243,19 @@ describe("Android app", { timeout: 600_000 }, () => {
   });
 
   step("A2 adds a book: real title, and its files land in the app's vault", async () => {
-    const buffer = await readFile(join(FIXTURES, "maps-book.epub"));
-    await page.locator("input[type=file]").setInputFiles({ name: "maps-book.epub", mimeType: "application/epub+zip", buffer });
-    await page.getByText("Added 1 book").waitFor({ timeout: 60_000 });
-    await page.locator(".book", { hasText: "Maps and Territories" }).waitFor();
+    const book = page.locator(".book", { hasText: "Maps and Territories" });
+    // When Android closed the app halfway and this runs again, the book may
+    // already be in: adding it twice would make a second copy.
+    const already = await book
+      .first()
+      .waitFor({ timeout: 3_000 })
+      .then(() => true, () => false);
+    if (!already) {
+      const buffer = await readFile(join(FIXTURES, "maps-book.epub"));
+      await page.locator("input[type=file]").setInputFiles({ name: "maps-book.epub", mimeType: "application/epub+zip", buffer });
+      await page.getByText("Added 1 book").waitFor({ timeout: 60_000 });
+    }
+    await book.waitFor();
     await eventually(async () => {
       const f = await deviceFiles();
       return f.includes("documents/maps-book.epub") && f.some((p) => p.startsWith("books/") && p.endsWith(".md"));
