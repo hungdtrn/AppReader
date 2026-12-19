@@ -277,7 +277,7 @@ The **Aa** button in the reader opens one popover (A− / A+ stay in the toolbar
 - **Meaning:** for a word or short phrase (up to three words), definitions from Wiktionary's free API (`/api/rest_v1/page/definition/<word>`), entries in the book's language first, then English. No key needed. Definitions arrive as HTML and are shown as plain text; nothing in them runs. **More on Wiktionary** opens the word's page in the panel's web view (desktop) or a new tab (web).
 - **Translation:** with the AI provider you set up (Claude or OpenAI-compatible, e.g. a local Ollama), into the language you choose in the popup (kept on this device). The default is your system language, or English when the book is already in it. Without AI set up, the popup offers **Set up AI**, which opens AI settings in the side panel.
 
-## Next (planned)
+## Next (planned, older notes)
 
 v1 is complete.
 
@@ -329,6 +329,37 @@ book: highlights, notes, related notes, Ask.
 
 Still later: the Obsidian-like notes workspace, the "Today" review,
 highlighting on live web pages from the extension, and store listings.
+
+## v4: notes workspace
+
+The notes view sits next to the Library: an Obsidian-style workspace over the
+same vault, so nothing new is stored or synced (core: `packages/core/src/notes.ts`).
+
+- **Graph first.** Notes opens on the graph (sigma.js on graphology, laid out
+  with ForceAtlas2): every note is a dot, sized by its number of links,
+  coloured by kind (my notes, highlights, books and pages). Point at a dot to
+  see its links, click it to open the note. The graph follows the list's
+  filters and can hide notes without links. On a phone the list comes first.
+- **Explorer:** filter by text, kind and `#tag`; newest first.
+- **Note pane:** the note as formatted Markdown (scripts removed), Edit with
+  `[[` suggestions (matching titles, inserting the file name, which is what
+  links resolve by), Open in book for highlights, backlinks with the line that
+  links here, "Not written yet" for links to missing notes (click to create),
+  and a local graph (1 or 2 links away).
+- **Rename** rewrites every `[[link]]` and `![[embed]]` to the note, keeping
+  `|alias`, `#heading` and folders; it never overwrites another note, and a
+  book's note keeps the book's name.
+- Links resolve as in Obsidian: by file name, case ignored, shortest path
+  wins.
+
+## UI review loop
+
+A separate reviewer looks at desktop and phone screenshots from the test runs
+each round; the findings are fixed, tested, and the next round starts from new
+screenshots. First fix: on Android 15+ (edge to edge) the app's bars went under
+the status bar; the window's content is now padded by the system bars,
+cut-out and keyboard (scripts/android/patch_local_network.py), checked by the
+Android test A1b on an Android 15 emulator.
 
 ## Prior art
 
