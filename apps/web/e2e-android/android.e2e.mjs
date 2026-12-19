@@ -273,17 +273,34 @@ describe("Android app", { timeout: 600_000 }, () => {
     await device.screenshot({ path: join(SHOTS, "android-reader.png") });
   });
 
-  step("A4 highlighting creates a note on the device", async () => {
-    await bookFrame().evaluate(() => {
+  step("A4 long-press selects text and shows AppReader's toolbar (not Android's Copy menu); highlighting creates a note", async () => {
+    // Where the word "territory" is on the screen, in device pixels.
+    const spot = await bookFrame().evaluate(() => {
       const p = [...document.querySelectorAll("p")].find((el) => /map is not the territory/i.test(el.textContent));
+      const at = p.firstChild.textContent.indexOf("territory");
       const r = document.createRange();
-      r.setStart(p.firstChild, 0);
-      r.setEnd(p.firstChild, 26);
-      getSelection().removeAllRanges();
-      getSelection().addRange(r);
-      p.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      r.setStart(p.firstChild, at + 2);
+      r.setEnd(p.firstChild, at + 3);
+      const w = r.getBoundingClientRect();
+      const f = frameElement.getBoundingClientRect();
+      return { x: f.left + (w.left + w.right) / 2, y: f.top + (w.top + w.bottom) / 2, dpr: top.devicePixelRatio };
     });
+    await shell("uiautomator dump /sdcard/ui.xml");
+    const web = /class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]/.exec(await shell("cat /sdcard/ui.xml"));
+    assert.ok(web, "the web view is on screen");
+    const x = Math.round(Number(web[1]) + spot.x * spot.dpr);
+    const y = Math.round(Number(web[2]) + spot.y * spot.dpr);
+    await shell(`input swipe ${x} ${y} ${x} ${y} 1200`); // a long-press
     await page.locator(".sel-toolbar").waitFor({ timeout: 10_000 });
+    assert.match(await bookFrame().evaluate(() => getSelection().toString()), /territory/i, "the word is selected");
+    // Android's own selection menu stays away (it has Select all and Share).
+    for (let i = 0; i < 3; i++) {
+      await shell("uiautomator dump /sdcard/ui.xml");
+      const xml = await shell("cat /sdcard/ui.xml");
+      assert.doesNotMatch(xml, /(text|content-desc)="(Select all|Share)"/, "no Android selection menu");
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    await device.screenshot({ path: join(SHOTS, "android-long-press.png") });
     await page.locator('.sel-toolbar [aria-label^="Highlight"]').first().click();
     await page.locator(".sel-toolbar").waitFor({ state: "detached" });
     await eventually(async () => (await deviceFiles()).some((p) => p.startsWith("notes/") && p.endsWith(".md")), "highlight note on the device");

@@ -3,6 +3,10 @@
 # it. Phones that enforce Android's local network protection block apps
 # without it (Chrome asks for the same permission).
 #
+# The same bridge turns off Android's own Copy/Share/Select all menu for text
+# selected in a book, where AppReader shows its own toolbar (Highlight, Ask,
+# Search, Copy). Text boxes keep Android's menu, for pasting.
+#
 # Usage (from apps/desktop): python3 ../../scripts/android/patch_local_network.py
 import pathlib, re, sys
 
@@ -32,7 +36,17 @@ if "AppReaderAndroid" in k:
 if not re.search(r"class MainActivity\s*:\s*TauriActivity\(\)", k):
     sys.exit("patch_local_network: MainActivity doesn't extend TauriActivity()")
 
-imports = ["android.content.pm.PackageManager", "android.os.Build", "android.webkit.JavascriptInterface", "android.webkit.WebView"]
+imports = [
+    "android.content.pm.PackageManager",
+    "android.os.Build",
+    "android.view.ActionMode",
+    "android.view.Menu",
+    "android.view.MenuInflater",
+    "android.view.View",
+    "android.webkit.JavascriptInterface",
+    "android.webkit.WebView",
+    "android.widget.PopupMenu",
+]
 pkg = re.search(r"^package .*$", k, re.M)
 add = "".join(f"\nimport {i}" for i in imports if f"import {i}\n" not in k + "\n")
 k = k[: pkg.end()] + "\n" + add + k[pkg.end():]
@@ -43,6 +57,42 @@ members = '''
   private val localNetworkPermission =
     if (Build.VERSION.SDK_INT >= 37) "android.permission.ACCESS_LOCAL_NETWORK" else "android.permission.NEARBY_WIFI_DEVICES"
   @Volatile private var localNetworkAsking = false
+  // True while a book is open and no text box has focus: selecting text then
+  // shows AppReader's toolbar instead of Android's menu.
+  @Volatile private var bookSelection = false
+
+  override fun onWindowStartingActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+    if (callback == null || type != ActionMode.TYPE_FLOATING || !bookSelection) {
+      return super.onWindowStartingActionMode(callback, type)
+    }
+    // The web view still keeps its selection and handles; only the menu is
+    // left out, by running its menu callbacks on a mode that shows nothing.
+    val mode = SilentActionMode(callback)
+    return if (callback.onCreateActionMode(mode, mode.menu)) mode else null
+  }
+
+  private inner class SilentActionMode(private val callback: ActionMode.Callback) : ActionMode() {
+    private val items: Menu = PopupMenu(this@MainActivity, window.decorView).menu
+    private var finished = false
+    override fun setTitle(title: CharSequence?) {}
+    override fun setTitle(resId: Int) {}
+    override fun setSubtitle(subtitle: CharSequence?) {}
+    override fun setSubtitle(resId: Int) {}
+    override fun setCustomView(view: View?) {}
+    override fun invalidate() {
+      if (!finished) callback.onPrepareActionMode(this, items)
+    }
+    override fun finish() {
+      if (finished) return
+      finished = true
+      callback.onDestroyActionMode(this)
+    }
+    override fun getMenu(): Menu = items
+    override fun getTitle(): CharSequence? = null
+    override fun getSubtitle(): CharSequence? = null
+    override fun getCustomView(): View? = null
+    override fun getMenuInflater(): MenuInflater = this@MainActivity.menuInflater
+  }
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
@@ -56,6 +106,11 @@ members = '''
       localNetworkAsking -> "asking"
       checkSelfPermission(localNetworkPermission) == PackageManager.PERMISSION_GRANTED -> "granted"
       else -> "denied"
+    }
+
+    @JavascriptInterface
+    fun setBookSelection(on: Boolean) {
+      bookSelection = on
     }
 
     @JavascriptInterface

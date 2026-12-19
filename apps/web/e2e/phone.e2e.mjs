@@ -144,7 +144,7 @@ describe("phone layout", { timeout: 180000 }, () => {
     await page.getByRole("button", { name: "Close" }).first().tap().catch(() => page.keyboard.press("Control+\\"));
   });
 
-  step("P4 selecting text shows the toolbar on screen, within reach", async () => {
+  step("P4 selecting text (no mouse release, as with long-press) shows the toolbar on screen, within reach", async () => {
     const frame = bookFrame();
     await frame.evaluate(() => {
       const p = [...document.querySelectorAll("p")].find((el) => el.textContent.trim().length > 20);
@@ -154,9 +154,8 @@ describe("phone layout", { timeout: 180000 }, () => {
       const sel = getSelection();
       sel.removeAllRanges();
       sel.addRange(r);
-      document.dispatchEvent(new Event("selectionchange"));
-      p.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-      p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      // No "released" event: on a touch screen, long-press and the selection
+      // handles don't send one. The toolbar comes once the selection settles.
     });
     await page.locator(".sel-toolbar").waitFor({ timeout: 5000 });
     const t = await box(".sel-toolbar");

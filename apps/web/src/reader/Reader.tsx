@@ -14,6 +14,7 @@ import { elementRectInWindow, type NoteContent, readNote } from "./links";
 import { NotePopup } from "./NotePopup";
 import { LookupPopup } from "./LookupPopup";
 import { isDesktop } from "../platform/platform";
+import { appSelectionMenu } from "../platform/book-selection";
 import { type BookSelection, HIGHLIGHT_COLORS, type SelectionAction, SelectionToolbar } from "./SelectionToolbar";
 
 interface Props {
@@ -95,6 +96,9 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
   const [backTo, setBackTo] = useState<string | null>(null);
   const lastCfi = useRef<string | null>(null);
   const lastPage = useRef<string | null>(null);
+  // Android: AppReader's toolbar, not Android's Copy menu, for text selected in the book.
+  useEffect(() => appSelectionMenu(), []);
+
   // Keys keep going to the new highlight's note (even ones that reach the page while the note
   // box is taking focus) until the card closes.
   useEffect(() => {
@@ -659,7 +663,21 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
           setSelection(selection);
         };
         // Show the toolbar when the selection is finished, not while dragging.
+        // A mouse: when the button is released. A touch screen: long-press
+        // and the selection handles send no "released" (the touch is
+        // cancelled), so the toolbar comes once the selection stops changing.
+        let pressed = false;
+        let settle: ReturnType<typeof setTimeout> | undefined;
+        sectionDoc.addEventListener("pointerdown", () => {
+          pressed = true;
+          clearTimeout(settle);
+        });
+        sectionDoc.addEventListener("pointercancel", () => {
+          pressed = false;
+        });
         sectionDoc.addEventListener("pointerup", (ev) => {
+          pressed = false;
+          clearTimeout(settle);
           const plain = ev.altKey;
           setTimeout(() => readSelection(plain), 0);
         });
@@ -667,7 +685,13 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
           if (ev.shiftKey) readSelection();
         });
         sectionDoc.addEventListener("selectionchange", () => {
-          if (sectionDoc.getSelection()?.isCollapsed) setSelection(null);
+          clearTimeout(settle);
+          if (sectionDoc.getSelection()?.isCollapsed) return setSelection(null);
+          if (pressed) return; // a mouse still dragging: wait for pointerup
+          setSelection(null); // hidden while the handles move
+          settle = setTimeout(() => {
+            if (!pressed) readSelection();
+          }, 450);
         });
 
         // PDFs: draw highlights on the page, and open the card when one is clicked.
