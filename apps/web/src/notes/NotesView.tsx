@@ -7,7 +7,7 @@ import { backlinkContext, createNote, describeNote, loadNotes, NoteGraph, rename
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GraphView } from "./GraphView";
-import { renderNote, splitNote } from "./markdown";
+import { renderNote, withoutTagLines, splitNote } from "./markdown";
 
 type Filter = "all" | "note" | "highlight" | "source";
 
@@ -370,7 +370,7 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
   // The title is in the toolbar already: don't repeat the note's own "# Title" under it.
   const html = useMemo(() => {
     const shown = body.replace(/^\s*#\s+(.+)\n?/, (m, h: string) => (h.trim() === info.title ? "" : m));
-    return renderNote(shown, (t) => graph.resolve(t));
+    return renderNote(withoutTagLines(shown), (t) => graph.resolve(t));
   }, [body, graph, info.title]);
 
   const onBodyClick = (e: React.MouseEvent) => {

@@ -39,3 +39,18 @@ export function renderNote(body: string, resolve: (target: string) => string | u
   const html = marked.parse(linked, { async: false }) as string;
   return DOMPurify.sanitize(html, { ADD_ATTR: ["data-path", "data-missing", "target"], FORBID_TAGS: ["style", "form", "input", "button"] });
 }
+
+/**
+ * The text without lines that hold only #tags (shown as tag buttons above the
+ * note instead). Tags inside sentences stay.
+ */
+export function withoutTagLines(body: string): string {
+  let inCode = false;
+  return body
+    .split("\n")
+    .filter((line) => {
+      if (/^\s*```/.test(line)) inCode = !inCode;
+      return inCode || !/^\s*(#[\p{L}\p{N}_/-]+\s*)+$/u.test(line);
+    })
+    .join("\n");
+}

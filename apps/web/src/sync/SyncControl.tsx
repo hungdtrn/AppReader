@@ -63,7 +63,8 @@ function SyncDialog({ service, status, onClose }: { service: SyncService; status
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
-    ref.current?.querySelector<HTMLElement>("input, button.primary")?.focus();
+    // On a touch screen the keyboard would cover the form; wait for a tap.
+    if (!matchMedia("(pointer: coarse)").matches) ref.current?.querySelector<HTMLElement>("input, button.primary")?.focus();
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
@@ -86,7 +87,6 @@ function SyncDialog({ service, status, onClose }: { service: SyncService; status
 }
 
 type Mode = SignIn["mode"];
-const MODE_LABEL: Record<Mode, string> = { login: "Sign in", signup: "Create account", reset: "Forgot password" };
 
 function ConnectForm({ service }: { service: SyncService }) {
   const [mode, setMode] = useState<Mode>("login");
@@ -98,6 +98,10 @@ function ConnectForm({ service }: { service: SyncService }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
+  const switchTo = (m: Mode) => {
+    setMode(m);
+    setError(null);
+  };
   // Ask the server whether it still needs its first account.
   const checkServer = async () => {
     if (!url.trim()) return;
@@ -126,30 +130,27 @@ function ConnectForm({ service }: { service: SyncService }) {
         }
       }}
     >
-      <p className="muted">
-        Keep this vault the same on all your devices through an AppReader sync server you or a friend runs. Your books and notes stay a normal folder on every
-        device and on the server.
-      </p>
-      <div className="notes-filters sync-modes" role="tablist" aria-label="Account">
-        {(["login", "signup", "reset"] as Mode[]).map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={mode === m}
-            className={mode === m ? "active" : ""}
-            onClick={() => {
-              setMode(m);
-              setError(null);
-            }}
-          >
-            {MODE_LABEL[m]}
+      <p className="muted">Sync this vault across your devices through an AppReader server.</p>
+      {mode === "reset" ? (
+        <div className="sync-reset-head">
+          <strong>Reset password</strong>
+          <button type="button" className="link" onClick={() => switchTo("login")}>
+            ← Back to sign in
           </button>
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div className="segmented sync-modes" role="tablist" aria-label="Account">
+          {(["login", "signup"] as Mode[]).map((m) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m} className={mode === m ? "active" : ""} onClick={() => switchTo(m)}>
+              {m === "login" ? "Sign in" : "Create account"}
+            </button>
+          ))}
+        </div>
+      )}
       <label>
         Server address
-        <input value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => void checkServer()} placeholder="https://sync.example.com or http://192.168.1.10:8080" autoComplete="url" required />
+        <input value={url} onChange={(e) => setUrl(e.target.value)} onBlur={() => void checkServer()} placeholder="https://sync.example.com" autoComplete="url" inputMode="url" required />
+        <span className="muted small">On your home network, an address like http://192.168.1.10:8080 works too.</span>
       </label>
       {hint && <p className="muted small sync-hint">{hint}</p>}
       {mode !== "login" && (
@@ -180,6 +181,11 @@ function ConnectForm({ service }: { service: SyncService }) {
           required
         />
       </label>
+      {mode === "login" && (
+        <button type="button" className="link sync-forgot" onClick={() => switchTo("reset")}>
+          Forgot password?
+        </button>
+      )}
       <label>
         This device's name
         <input value={name} onChange={(e) => setName(e.target.value)} />

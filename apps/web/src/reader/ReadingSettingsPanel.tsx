@@ -124,7 +124,7 @@ export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClo
             label="Align"
             value={s.justify ? "justify" : "left"}
             options={[
-              { id: "left", label: "Book" },
+              { id: "left", label: "Left" },
               { id: "justify", label: "Justify" },
             ]}
             onPick={(v) => onChange({ ...s, justify: v === "justify" })}
@@ -133,8 +133,16 @@ export function ReadingSettingsPanel({ settings: s, fixedLayout, onChange, onClo
       )}
       <div className="rs-row">
         <span>Focus mode</span>
-        <button type="button" aria-pressed={focusMode} onClick={() => onFocusMode(!focusMode)} title="Hide the toolbar and progress bar while reading (F)">
-          {focusMode ? "On" : "Off"}
+        <button
+          type="button"
+          role="switch"
+          className="rs-switch"
+          aria-checked={focusMode}
+          aria-label="Focus mode"
+          onClick={() => onFocusMode(!focusMode)}
+          title="Hide the toolbar and progress bar while reading (F)"
+        >
+          <span aria-hidden="true" />
         </button>
       </div>
       <button type="button" className="link rs-reset" onClick={() => onChange({ ...DEFAULTS })}>

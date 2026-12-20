@@ -392,6 +392,18 @@ local graph depth reads Direct / 2 steps; Look up's language picker matches
 the other dropdowns. Left for later: generated covers, one segmented control
 for the three Ask buttons.
 
+**Round 5** (reviewer: "reading surfaces are solid; the new Sync dialog is
+the weakest part"): the Sync dialog has one Sign in | Create account switch,
+"Forgot password?" under the password, clearer fields, a shorter intro, and
+no keyboard popping up on phones; dialogs on phones come up from the bottom,
+clear of the status bar; the Ask field's clear button no longer touches the
+text; the highlight card's buttons stay on one line on phones; a note's
+tag-only line isn't repeated under its tag buttons; Align reads Left /
+Justify; Focus mode is an on/off switch; a tall phone graph is turned to fill
+the screen. The capture now includes dark theme and the Sync dialog. Left for
+later: docking the highlight card as a bottom sheet on phones, word-snapped
+selections, sigma label collisions on small screens.
+
 ## Accounts (invite-only)
 
 The sync server has accounts: each person signs in with a username and

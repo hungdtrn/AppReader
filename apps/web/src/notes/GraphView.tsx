@@ -66,6 +66,20 @@ export function buildGraph(notes: NoteGraph, only?: Set<string>, hideOrphans = f
   return g;
 }
 
+/** Swaps x and y when the layout's long side doesn't match the screen's. */
+function fitToShape(g: Graph, tall: boolean): void {
+  if (g.order < 3) return;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  g.forEachNode((_n, a) => {
+    minX = Math.min(minX, a.x);
+    maxX = Math.max(maxX, a.x);
+    minY = Math.min(minY, a.y);
+    maxY = Math.max(maxY, a.y);
+  });
+  const wide = maxX - minX > maxY - minY;
+  if (wide === tall) g.forEachNode((n, a) => g.mergeNodeAttributes(n, { x: a.y, y: a.x }));
+}
+
 function cssVar(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
@@ -91,6 +105,9 @@ export function GraphView({ graph, only, hideOrphans, focus, onOpen, label, clas
     let sigma: Sigma;
     try {
       const narrow = el.clientWidth < 520;
+      // A tall screen (a phone) and a wide layout leave the dots in a thin
+      // band across the middle: turn the layout to match the screen.
+      fitToShape(g, el.clientHeight > el.clientWidth * 1.2);
       sigma = new Sigma(g, el, {
         // Sizes in screen pixels, so a graph of two notes has dots as small as one of two hundred.
         settings: { itemSizesReference: "screen", autoRescaleContent: "nodes", // A small vault shows every name; a big one names dots as you zoom in.

@@ -1238,7 +1238,9 @@ describe("web app", { timeout: 720000 }, () => {
     await page.waitForFunction(() => !document.querySelector(".reader").classList.contains("focus"));
     // Also from the reading settings.
     await page.getByRole("button", { name: "Reading settings" }).click();
-    await page.locator(".reading-settings").getByRole("button", { name: "Off" }).click();
+    const focusSwitch = page.locator(".reading-settings").getByRole("switch", { name: "Focus mode" });
+    assert.equal(await focusSwitch.getAttribute("aria-checked"), "false");
+    await focusSwitch.click();
     await page.waitForFunction(() => document.querySelector(".reader").classList.contains("focus"));
     await page.keyboard.press("f");
     await page.waitForFunction(() => !document.querySelector(".reader").classList.contains("focus"));

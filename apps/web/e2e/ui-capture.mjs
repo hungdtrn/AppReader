@@ -157,6 +157,17 @@ async function capture(name, ctxOptions, phone) {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+\\");
   });
+  await step("reader-dark", async () => {
+    const theme = async (name) => {
+      await tap(page.getByRole("button", { name: "Reading settings" }));
+      await tap(page.getByRole("dialog", { name: "Reading settings" }).getByRole("button", { name, exact: true }));
+      await tap(page.getByRole("button", { name: "Reading settings" }));
+      await page.waitForTimeout(500);
+    };
+    await theme("Dark");
+    await shot("reader-dark");
+    await theme("Match system");
+  });
   await step("reading-settings", async () => {
     await tap(page.getByRole("button", { name: /^Aa|Reading settings/ }).first());
     await page.waitForTimeout(500);
@@ -189,6 +200,18 @@ async function capture(name, ctxOptions, phone) {
     await tap(page.locator(".notes-list .note-item", { hasText: "Models are compression" }).first());
     await page.waitForTimeout(1200);
     await shot("notes-note");
+  });
+  await step("sync", async () => {
+    // A phone shows one note full screen; go back to the list first.
+    const back = page.getByRole("button", { name: "Back to notes" }).first();
+    if (await back.isVisible()) await tap(back);
+    await tap(page.getByRole("button", { name: "← Library" }));
+    await page.locator(".book").first().waitFor();
+    if (!(await page.locator(".sync-chip").isVisible())) await tap(page.getByRole("button", { name: "More" }));
+    await tap(page.locator(".sync-chip"));
+    await page.waitForTimeout(800);
+    await shot("sync");
+    await page.keyboard.press("Escape");
   });
   await browser.close();
 }
