@@ -43,6 +43,12 @@ ${[8, 9, 10].map((i) => para(i, "summary")).join("")}
     html: `<!DOCTYPE html><html lang="en"><head><title>A second article</title><meta property="og:site_name" content="The Cartographer"></head>
 <body><article><h1>A second article</h1>${[1, 2, 3, 4, 5, 6].map((i) => para(i, "atlas")).join("")}</article></body></html>`,
   },
+  "/articles/shared": {
+    title: "Shared from a phone",
+    site: "The Cartographer",
+    html: `<!DOCTYPE html><html lang="en"><head><title>Shared from a phone</title><meta property="og:site_name" content="The Cartographer"></head>
+<body><article><h1>Shared from a phone</h1>${[1, 2, 3, 4, 5, 6].map((i) => para(i, "compass")).join("")}</article></body></html>`,
+  },
   "/articles/vietnamese": {
     title: "Bản đồ và lãnh thổ",
     site: "Báo Bản Đồ",

@@ -1645,6 +1645,43 @@ describe("web app", { timeout: 720000 }, () => {
     assert.match(note, /^tags:\n {2}- maps\n {2}- models$/m);
   });
 
+  step("W63b Share → AppReader from another app saves the link to Read later, even from inside a book", async () => {
+    await shelfView("All").click();
+    await openBook("Maps and Territories");
+    // What the Android app provides (scripts/android/patch_share.py).
+    const share = (text) =>
+      page.evaluate((t) => {
+        window.__shared = [...(window.__shared ?? []), t];
+        window.AppReaderShare = { takeShared: () => window.__shared.shift() ?? "" };
+        window.dispatchEvent(new Event("appreader-share"));
+      }, text);
+    // Apps share "title + link".
+    await share(`Shared from a phone ${web.url}/articles/shared?utm_medium=share`);
+    await page.locator(".library").waitFor({ timeout: 10000 });
+    await page.getByText("Saved “Shared from a phone” to Read later.").waitFor({ timeout: 20000 });
+    assert.equal(await shelfView("Read later").getAttribute("aria-pressed"), "true");
+    await page.locator(".article-item", { hasText: "Shared from a phone" }).waitFor();
+    assert.match(await vaultFile("books", "Shared from a phone.md"), new RegExp(`^url: ${web.url}/articles/shared$`, "m"));
+    // Shared again: not saved twice.
+    await share(`${web.url}/articles/shared`);
+    await page.getByText("Already saved: “Shared from a phone”.").waitFor({ timeout: 20000 });
+    assert.equal(await page.locator(".article-item", { hasText: "Shared from a phone" }).count(), 1);
+    // Text without a link.
+    await share("just some words");
+    await page.getByText(/Nothing to save/).waitFor();
+    // A page that can't be saved: Add link opens with the address, saying why.
+    const seen = problems.length;
+    await share(`${web.url}/missing`);
+    const dialog = page.getByRole("dialog", { name: "Add link" });
+    await dialog.waitFor({ timeout: 20000 });
+    assert.equal(await dialog.getByLabel("Web address").inputValue(), `${web.url}/missing`);
+    await dialog.getByRole("alert").waitFor();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "detached" });
+    // The browser logs the server's refusal of that page (expected here only).
+    for (let i = problems.length - 1; i >= seen; i--) if (/status of (422|502)/.test(problems[i])) problems.splice(i, 1);
+  });
+
   step("W64 an article opens like a book: text, picture, contents, highlights and search", async () => {
     await openBook("How maps lie");
     const frame = bookFrame();
@@ -1678,7 +1715,7 @@ describe("web app", { timeout: 720000 }, () => {
     await page.locator(".library").waitFor();
     assert.match(await vaultFile("books", "How maps lie.md"), /^status: archived$/m);
     assert.equal(await page.locator(".article-item", { hasText: "How maps lie" }).count(), 0, "gone from Read later");
-    assert.match(await shelfView("Read later").textContent(), /Read later 0/);
+    assert.match(await shelfView("Read later").textContent(), /Read later 1/, "only the page shared in W63b is left");
     await shelfView("Archive").click();
     const card = page.locator(".article-item", { hasText: "How maps lie" });
     await card.getByRole("button", { name: "Read later" }).click();
@@ -1696,7 +1733,7 @@ describe("web app", { timeout: 720000 }, () => {
     await dialog.waitFor({ state: "detached", timeout: 15000 });
     await page.getByText("Already saved: “How maps lie”.").waitFor();
     assert.deepEqual(web.requests, [], "nothing downloaded again");
-    assert.deepEqual((await vaultList("documents")).filter((n) => n.endsWith(".html")), ["How maps lie.html"]);
+    assert.deepEqual((await vaultList("documents")).filter((n) => n.endsWith(".html")), ["How maps lie.html", "Shared from a phone.html"]);
     for (const [path, why] of [
       ["/login", /no article text/],
       ["/report.pdf", /isn't a web page/],

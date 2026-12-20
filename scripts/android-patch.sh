@@ -15,6 +15,10 @@ echo "android-patch: http allowed for sync on the local network"
 # uses to ask for it (scripts/android/patch_local_network.py).
 python3 ../../scripts/android/patch_local_network.py
 
+# Share → AppReader from other apps saves the link to Read later
+# (scripts/android/patch_share.py).
+python3 ../../scripts/android/patch_share.py
+
 # `--e2e` (CI tests only): mark release builds debuggable, so the tests can
 # read the app's files (adb run-as) and inspect its web view. Release
 # settings otherwise stay as people get them.

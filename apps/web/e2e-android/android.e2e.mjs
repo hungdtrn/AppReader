@@ -65,11 +65,11 @@ const device = {
 const within = (what, ms, p) =>
   Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out: ${what}`)), ms))]);
 
-async function launch() {
+async function launch(start = `monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`) {
   // A cold emulator can be slow to hand over the web view: try a few times.
   for (let attempt = 1; ; attempt++) {
     try {
-      await shell(`monkey -p ${PKG} -c android.intent.category.LAUNCHER 1`);
+      await shell(start);
       const pid = await waitFor("the app to start", async () => (await shell(`pidof ${PKG}`)).trim());
       appPid = pid;
       log(`app running, pid ${pid} (attempt ${attempt})`);
@@ -397,6 +397,24 @@ describe("Android app", { timeout: 600_000 }, () => {
     await page.getByRole("button", { name: "Archive" }).click();
     await page.locator(".library").waitFor();
     await eventually(async () => /^status: archived$/m.test(await readFile(join(sync.vaultDir, "books", "How maps lie.md"), "utf8")), "archived on the server", 60_000);
+    assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
+  });
+  step("A8b Share → AppReader from another app saves the link to Read later, whether the app is open or closed", async () => {
+    // What Android's Share menu sends ("title + link" from most apps).
+    const share = (text) => `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '${text}' -n ${PKG}/.MainActivity`;
+    // The app is open (in a book, even): the link is saved, and the library shows it.
+    await page.locator(".book", { hasText: "Maps and Territories" }).click();
+    await page.locator(".reader-status").waitFor({ state: "detached", timeout: 60_000 });
+    await shell(share(`Shared from a phone ${web.url}/articles/shared`));
+    await page.getByText("Saved “Shared from a phone” to Read later.").waitFor({ timeout: 60_000 });
+    await eventually(async () => (await deviceFiles()).includes("documents/Shared from a phone.html"), "the shared page on the phone", 60_000);
+    assert.equal((await shell(`pidof ${PKG}`)).trim(), appPid, "the same app took it (no second copy)");
+    // The app is closed: sharing starts it, and the link is saved.
+    await stop();
+    await launch(share(`${web.url}/articles/second`));
+    await page.getByText("Saved “A second article” to Read later.").waitFor({ timeout: 90_000 });
+    await eventually(async () => (await deviceFiles()).includes("documents/A second article.html"), "the second page on the phone", 60_000);
+    await page.locator(".article-item", { hasText: "A second article" }).waitFor();
     assert.deepEqual(problems.filter((p) => !/inline event handler.*has been blocked/.test(p)), []);
   });
   step("A9 the Nearby devices (local network) permission: declared, not asked for while the server is reachable, asked for when it isn't", async () => {

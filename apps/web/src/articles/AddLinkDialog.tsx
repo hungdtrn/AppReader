@@ -5,11 +5,26 @@ import type { SyncService } from "../sync/sync-service";
 import { type SavedLink, canSaveLinksHere, saveLink } from "./save-link";
 
 /** Add link: paste a web address to save the page in Read later. */
-export function AddLinkDialog({ vault, sync, onClose, onSaved }: { vault: Vault; sync?: SyncService | null; onClose: () => void; onSaved: (s: SavedLink) => void }) {
-  const [url, setUrl] = useState("");
+export function AddLinkDialog({
+  vault,
+  sync,
+  onClose,
+  onSaved,
+  initialUrl = "",
+  initialError,
+}: {
+  vault: Vault;
+  sync?: SyncService | null;
+  onClose: () => void;
+  onSaved: (s: SavedLink) => void;
+  /** Filled in (a shared link that couldn't be saved), with why. */
+  initialUrl?: string;
+  initialError?: string;
+}) {
+  const [url, setUrl] = useState(initialUrl);
   const [tags, setTags] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
   const ref = useRef<HTMLDivElement>(null);
   const possible = canSaveLinksHere(sync);
 

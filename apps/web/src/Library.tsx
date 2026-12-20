@@ -1,6 +1,8 @@
 import { DOCUMENT_FORMATS, type Document, type Vault } from "@appreader/core";
 import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddLinkDialog } from "./articles/AddLinkDialog";
+import { saveLink } from "./articles/save-link";
+import { firstUrl } from "./platform/share";
 import { isMobileApp } from "./platform/platform";
 import { enrichDocument } from "./reader/metadata";
 import { SyncControl } from "./sync/SyncControl";
@@ -16,6 +18,10 @@ interface Props {
   sync?: SyncService | null;
   /** Changes when sync brought changes from another device. */
   synced?: number;
+  /** Text shared from another app (a link to save in Read later). */
+  shared?: string[];
+  /** The first `n` shared texts were taken. */
+  onSharedTaken?: (n: number) => void;
 }
 
 const ACCEPT = DOCUMENT_FORMATS.map((f) => `.${f}`).join(",");
@@ -37,11 +43,43 @@ function inView(d: Document, view: View): boolean {
   return true;
 }
 
-export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onChanged, sync, synced }: Props) {
+export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onChanged, sync, synced, shared = [], onSharedTaken }: Props) {
   const [docs, setDocs] = useState<Document[] | null>(null);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string } | null>(null);
+  // Links shared from other apps: saved to Read later straight away, one at a time.
+  const savingShared = useRef(false);
+  const [sharedDone, setSharedDone] = useState(0);
+  useEffect(() => {
+    // Wait for the sync service (made just after the library first shows):
+    // with a server, the server downloads the page.
+    if (!shared.length || savingShared.current || !sync) return;
+    const text = shared[0] ?? "";
+    savingShared.current = true;
+    onSharedTaken?.(1);
+    void (async () => {
+      const url = firstUrl(text);
+      try {
+        if (!url) {
+          setMessage({ kind: "error", text: "Nothing to save: share a web page's link to AppReader to read it later." });
+          return;
+        }
+        setView("later");
+        setMessage({ kind: "info", text: `Saving ${url} to Read later…` });
+        const saved = await saveLink(vault, sync, url);
+        await refresh();
+        setMessage({ kind: "info", text: saved.duplicate ? `Already saved: “${saved.title}”.` : `Saved “${saved.title}” to Read later.` });
+      } catch (e) {
+        setMessage(null);
+        setAddingLink({ url: url ?? "", error: e instanceof Error ? e.message : String(e) });
+      } finally {
+        savingShared.current = false;
+        setSharedDone((n) => n + 1); // look again: more may have come meanwhile
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared, sharedDone, sync]);
   const [dragging, setDragging] = useState(false);
-  const [addingLink, setAddingLink] = useState(false);
+  const [addingLink, setAddingLink] = useState<false | { url?: string; error?: string }>(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [view, setViewState] = useState<View>(() => (VIEWS.some((v) => v.id === localStorage.getItem(VIEW_KEY)) ? (localStorage.getItem(VIEW_KEY) as View) : "all"));
   const setView = (v: View) => {
@@ -165,7 +203,7 @@ export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onC
             ⋯
           </button>
           <div className={`topbar-more${moreOpen ? " open" : ""}`} onClick={() => setMoreOpen(false)}>
-            <button type="button" onClick={() => setAddingLink(true)}>
+            <button type="button" onClick={() => setAddingLink({})}>
               Add link
             </button>
             <button type="button" className="primary" onClick={() => fileInput.current?.click()}>
@@ -263,6 +301,8 @@ export function Library({ vault, onSwitchVault, onOpenNotes, onOpenDocument, onC
         <AddLinkDialog
           vault={vault}
           sync={sync}
+          initialUrl={addingLink.url}
+          initialError={addingLink.error}
           onClose={() => setAddingLink(false)}
           onSaved={async (saved) => {
             setAddingLink(false);

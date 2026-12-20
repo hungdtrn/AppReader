@@ -1,3 +1,4 @@
+import { onShared } from "./platform/share";
 import type { Document, Vault } from "@appreader/core";
 import { useCallback, useEffect, useState } from "react";
 import { createSearchService, type SearchService } from "./search/search-service";
@@ -16,6 +17,8 @@ export function App() {
   const [notes, setNotes] = useState(false);
   const [search, setSearch] = useState<SearchService | null>(null);
   const [sync, setSync] = useState<SyncService | null>(null);
+  /** Text shared from another app, waiting for the library to save it. */
+  const [shared, setShared] = useState<string[]>([]);
   /** Bumped when sync changed files here, so the library looks again. */
   const [synced, setSynced] = useState(0);
 
@@ -50,6 +53,17 @@ export function App() {
   useEffect(() => {
     if (synced) void search?.indexer.refresh();
   }, [synced, search]);
+
+  // Shared from another app: go to the library, which saves it to Read later.
+  useEffect(
+    () =>
+      onShared((text) => {
+        setShared((q) => [...q, text]);
+        setReading(null);
+        setNotes(false);
+      }),
+    [],
+  );
 
   useEffect(() => {
     restoreVault()
@@ -103,6 +117,8 @@ export function App() {
   return (
     <Library
       onOpenNotes={() => setNotes(true)}
+      shared={shared}
+      onSharedTaken={(n) => setShared((q) => q.slice(n))}
       vault={vault}
       sync={sync}
       synced={synced}
