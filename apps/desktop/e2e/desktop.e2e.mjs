@@ -227,6 +227,28 @@ describe("desktop app", { timeout: 780000 }, () => {
     await h.screenshot(join(SHOTS, "D4-reader.png"));
   });
 
+  step("D4b the real mouse wheel turns pages forward and back, one page per notch", async () => {
+    const at = () => b.execute(() => document.querySelector("foliate-view").lastLocation?.fraction ?? null);
+    const view = await b.execute(() => { const r = document.querySelector(".book-view").getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+    const wheel = async (deltaY) => {
+      await b.performActions([
+        {
+          type: "wheel",
+          id: "wheel",
+          actions: [{ type: "scroll", x: Math.round(view.x + view.w / 2), y: Math.round(view.y + view.h / 2), deltaX: 0, deltaY, origin: "viewport" }],
+        },
+      ]);
+      await b.releaseActions();
+    };
+    const start = await at();
+    await wheel(120);
+    await waitFor(async () => (await at()) > start, { message: "wheel down to turn forward" });
+    const forward = await at();
+    await b.pause(500);
+    await wheel(-120);
+    await waitFor(async () => (await at()) < forward, { message: "wheel up to turn back" });
+  });
+
   step("D5 contents panel jumps to a chapter", async () => {
     await (await b.$("button=Contents")).click();
     assert.deepEqual(await texts(".toc li button"), ["Chapter 1: The Map", "Chapter 2: Abstraction", "Chương 3: Bản đồ và lãnh thổ"]);

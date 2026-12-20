@@ -148,6 +148,23 @@ describe("phone layout", { timeout: 180000 }, () => {
     });
   });
 
+  step("P2b a tap on the right side turns forward, on the left side back; the middle does nothing", async () => {
+    const at = () => page.evaluate(() => document.querySelector("foliate-view").lastLocation?.fraction ?? null);
+    const view = await box(".book-view");
+    const y = view.y + view.height / 2;
+    const start = await at();
+    await page.touchscreen.tap(view.x + view.width * 0.85, y);
+    await page.waitForFunction((s) => document.querySelector("foliate-view").lastLocation?.fraction !== s, start, { timeout: 5000 });
+    assert.ok((await at()) > start, "forward a page");
+    await page.waitForTimeout(300);
+    await page.touchscreen.tap(view.x + view.width * 0.15, y);
+    await page.waitForFunction((s) => document.querySelector("foliate-view").lastLocation?.fraction === s, start, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    await page.touchscreen.tap(view.x + view.width * 0.5, y);
+    await page.waitForTimeout(600);
+    assert.equal(await at(), start, "the middle leaves the page where it is");
+  });
+
   step("P3 the side panel is a sheet at the bottom, and the page stays visible above it", async () => {
     await page.getByRole("button", { name: "Search and ask", exact: true }).tap();
     await page.locator(".companion").waitFor();
@@ -280,6 +297,15 @@ describe("phone layout", { timeout: 180000 }, () => {
     for (const [theme, r] of Object.entries(results)) {
       assert.ok(r.distance >= 45, `the highlight is easy to see in ${theme} (highlight ${r.inside}, page ${r.page}, difference ${r.distance})`);
     }
+    // A tap on the highlight (here on the left side) opens its card; it doesn't turn the page.
+    const h = await where();
+    const page0 = await page.evaluate(() => document.querySelector("foliate-view").lastLocation?.fraction);
+    await page.touchscreen.tap(h.x + Math.min(10, h.width / 2), h.y + h.height / 2);
+    await page.locator(".hl-card").waitFor({ timeout: 5000 });
+    await page.waitForTimeout(400);
+    assert.equal(await page.evaluate(() => document.querySelector("foliate-view").lastLocation?.fraction), page0, "still on the same page");
+    await page.keyboard.press("Escape");
+    await page.locator(".hl-card").waitFor({ state: "detached" }).catch(() => {});
     // Back to following the system, as the other steps expect.
     await page.getByRole("button", { name: "Reading settings" }).tap();
     await page.getByRole("dialog", { name: "Reading settings" }).getByRole("button", { name: /System|Match system|Auto/ }).first().tap();

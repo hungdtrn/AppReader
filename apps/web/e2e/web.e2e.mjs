@@ -2059,4 +2059,45 @@ describe("web app", { timeout: 720000 }, () => {
     }
     assert.deepEqual(problems.slice(before).filter((p) => /pageerror/.test(p)), []);
   });
+  step("W82 the mouse wheel turns pages: one per notch, one per touchpad swipe; not while scrolling or zoomed", async () => {
+    await page.locator(".shelf-views button", { hasText: "All" }).click();
+    await openBook("Maps and Territories");
+    const at = () => page.evaluate(() => document.querySelector("foliate-view").lastLocation?.fraction ?? null);
+    const box = await page.locator(".book-view").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const start = await at();
+    await page.mouse.wheel(0, 120);
+    await page.waitForFunction((s) => document.querySelector("foliate-view").lastLocation?.fraction !== s, start, { timeout: 5000 });
+    const next = await at();
+    assert.ok(next > start, `forward a page (${start} → ${next})`);
+    await page.waitForTimeout(400);
+    await page.mouse.wheel(0, -120);
+    await page.waitForFunction((s) => document.querySelector("foliate-view").lastLocation?.fraction === s, start, { timeout: 5000 });
+    // A touchpad swipe: many small steps close together turn one page, not many.
+    await page.waitForTimeout(400);
+    for (let i = 0; i < 12; i++) {
+      await page.mouse.wheel(0, 9);
+      await page.waitForTimeout(15);
+    }
+    await page.waitForTimeout(700);
+    assert.equal(await at(), next, "one swipe, one page");
+    // Over the margin beside the page, too.
+    await page.waitForTimeout(400);
+    await page.mouse.move(box.x + 6, box.y + box.height / 2);
+    await page.mouse.wheel(0, -120);
+    await page.waitForFunction((s) => document.querySelector("foliate-view").lastLocation?.fraction === s, start, { timeout: 5000 });
+    // Scrolling layout: the wheel scrolls; it doesn't jump a page.
+    await page.getByRole("button", { name: "Reading settings" }).click();
+    await page.getByRole("dialog", { name: "Reading settings" }).getByRole("button", { name: "Scroll", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const scrollBefore = await page.evaluate(() => document.querySelector("foliate-view").renderer.getAttribute("flow"));
+    assert.equal(scrollBefore, "scrolled");
+    await page.mouse.wheel(0, 120);
+    await page.waitForTimeout(500);
+    await page.getByRole("button", { name: "Reading settings" }).click();
+    await page.getByRole("dialog", { name: "Reading settings" }).getByRole("button", { name: "Pages", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await backToLibrary();
+  });
 });

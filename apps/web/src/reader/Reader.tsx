@@ -127,6 +127,43 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
   const savingRef = useRef<Promise<void>>(Promise.resolve());
   const highlightsRef = useRef<Highlight[]>([]);
   const lostRef = useRef<ReadonlySet<string>>(new Set());
+  /** When a highlight was last clicked (a tap on it opens its card, not the next page). */
+  const annotationAt = useRef(0);
+  const wheelRef = useRef({ sum: 0, last: 0, turned: 0 });
+  /** Paginated (not scrolling) and, for a PDF, a whole page on screen. */
+  const pagesTurn = () => {
+    const view = viewRef.current;
+    if (!view) return false;
+    if (view.isFixedLayout) return (view.renderer.getAttribute?.("zoom") ?? "fit-page") === "fit-page";
+    return view.renderer.getAttribute?.("flow") !== "scrolled";
+  };
+  /** The mouse wheel turns the page: one page per notch, or per swipe on a touchpad. */
+  const turnByWheel = (ev: WheelEvent) => {
+    if (ev.ctrlKey || !pagesTurn()) return; // Ctrl + wheel zooms
+    const delta = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+    if (!delta) return;
+    ev.preventDefault();
+    const w = wheelRef.current;
+    const now = Date.now();
+    // A touchpad sends a stream of small steps: add them up, and turn once per swipe.
+    if (now - w.last > 250 || Math.sign(delta) !== Math.sign(w.sum)) w.sum = 0;
+    w.last = now;
+    w.sum += ev.deltaMode === 1 ? delta * 40 : delta;
+    if (Math.abs(w.sum) < 40 || now - w.turned < 350) return;
+    w.turned = now;
+    const forward = w.sum > 0;
+    w.sum = 0;
+    void (forward ? viewRef.current?.next() : viewRef.current?.prev());
+  };
+  /** A tap on the left third goes back a page, on the right third forward. */
+  const tapToTurn = (x: number) => {
+    const view = viewRef.current;
+    const box = (view as unknown as HTMLElement | null)?.getBoundingClientRect?.();
+    if (!view || !box || !pagesTurn()) return;
+    const at = (x - box.left) / box.width;
+    if (at < 1 / 3) void view.goLeft();
+    else if (at > 2 / 3) void view.goRight();
+  };
   const quickRef = useRef(quick);
   quickRef.current = quick;
   /** Note writes run one at a time, so a colour change and a comment can't clash. */
@@ -596,7 +633,10 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
         const h = highlightsRef.current.find((x) => x.location === value);
         const owner = range?.startContainer?.ownerDocument;
         const rect = h && owner ? rangeRectInWindow(range, owner) : null;
-        if (h && rect) setCard({ id: h.id, rect });
+        if (h && rect) {
+          annotationAt.current = Date.now();
+          setCard({ id: h.id, rect });
+        }
       });
 
       // Links in the book: a footnote shows in a popup; other links jump, with
@@ -711,6 +751,39 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
           }, 450);
         });
 
+        // Turning pages without the arrows: the mouse wheel (or a touchpad)
+        // on a computer, a tap on the left or right side on a touch screen.
+        sectionDoc.addEventListener("wheel", (ev) => turnByWheel(ev), { passive: false });
+        // Taps are read from the touch itself, not from "click": the reader
+        // library cancels touch moves to swipe pages, which can stop the
+        // browser from sending a click after a touch.
+        let down: { x: number; y: number; t: number } | null = null;
+        sectionDoc.addEventListener("touchstart", (ev) => {
+          const t = ev.touches.length === 1 ? ev.touches[0] : null;
+          down = t ? { x: t.clientX, y: t.clientY, t: Date.now() } : null;
+        }, { passive: true });
+        sectionDoc.addEventListener("touchend", (ev) => {
+          const start = down;
+          down = null;
+          const t = ev.changedTouches[0];
+          // A tap: short, without moving (not a swipe or a long-press), on
+          // nothing that does something itself (a link, a highlight, a form).
+          if (!start || !t || ev.touches.length) return;
+          if (Date.now() - start.t > 400 || Math.hypot(t.clientX - start.x, t.clientY - start.y) > 12) return;
+          if (!sectionDoc.getSelection()?.isCollapsed) return;
+          if ((ev.target as Element | null)?.closest?.("a, button, input, textarea, select, label, audio, video, [onclick]")) return;
+          const frame = sectionDoc.defaultView?.frameElement as HTMLElement | null;
+          if (!frame) return;
+          const f = frame.getBoundingClientRect();
+          const x = f.left + t.clientX * (frame.offsetWidth ? f.width / frame.offsetWidth : 1);
+          // After a highlight's own click (which opens its card) has had its turn.
+          const at = Date.now();
+          setTimeout(() => {
+            if (annotationAt.current >= at - 50) return;
+            tapToTurn(x);
+          }, 120);
+        }, { passive: true });
+
         // PDFs: draw highlights on the page, and open the card when one is clicked.
         if (view?.isFixedLayout) {
           pdfPages.current.set(index, sectionDoc);
@@ -732,6 +805,7 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
               rects.some((r) => ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom),
             );
             if (!hit) return;
+            annotationAt.current = Date.now();
             const box = hit.rects.reduce(
               (a, r) => ({ top: Math.min(a.top, r.top), bottom: Math.max(a.bottom, r.bottom), left: Math.min(a.left, r.left), right: Math.max(a.right, r.right) }),
               { top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity },
@@ -826,6 +900,17 @@ export function Reader({ vault, doc, onClose, search, startAt, onOpenDocument, s
     }
     view.renderer.setStyles?.(bookCSS(next));
   }
+
+  // The wheel over the margins around the page turns it too (inside the
+  // page, the book's own frame handles it).
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (ev: WheelEvent) => turnByWheel(ev);
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // "Match system": follow the system's light/dark switch while reading.
   useEffect(() => {
