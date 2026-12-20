@@ -2040,7 +2040,11 @@ describe("web app", { timeout: 720000 }, () => {
     assert.equal(gone.length, 1, `one highlight note deleted (${gone})`);
     if (notePath) assert.ok(notePath.endsWith(gone[0]), `${notePath} vs ${gone[0]}`);
     const name = gone[0].replace(/\.md$/, "");
-    for (const f of await vaultList("books")) assert.ok(!(await vaultFile("books", f)).includes(`![[${name}]]`), `${f} no longer embeds the highlight`);
+    // Book notes only (the browser's own temporary files come and go while saving).
+    for (const f of (await vaultList("books")).filter((n) => n.endsWith(".md"))) {
+      const text = await vaultFile("books", f).catch(() => "");
+      assert.ok(!text.includes(`![[${name}]]`), `${f} no longer embeds the highlight`);
+    }
     await page.getByRole("radio", { name: "All" }).click();
     await page.getByRole("button", { name: "← Library" }).click();
     await page.locator(".shelf").waitFor();
