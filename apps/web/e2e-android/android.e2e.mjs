@@ -289,6 +289,22 @@ describe("Android app", { timeout: 600_000 }, () => {
     await device.screenshot({ path: join(SHOTS, "android-reader.png") });
   });
 
+  step("A3b a real tap on the right side turns forward, on the left side back", async () => {
+    const at = () => page.evaluate(() => document.querySelector("foliate-view").lastLocation?.fraction ?? null);
+    const view = await page.locator(".book-view").boundingBox();
+    const dpr = await page.evaluate(() => devicePixelRatio);
+    await shell("uiautomator dump /sdcard/ui.xml");
+    const web = /class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]/.exec(await shell("cat /sdcard/ui.xml"));
+    assert.ok(web, "the web view is on screen");
+    const tap = (fx) => shell(`input tap ${Math.round(Number(web[1]) + (view.x + view.width * fx) * dpr)} ${Math.round(Number(web[2]) + (view.y + view.height / 2) * dpr)}`);
+    const start = await at();
+    await tap(0.85);
+    await eventually(async () => (await at()) > start, "a tap on the right side to turn forward");
+    await new Promise((r) => setTimeout(r, 600));
+    await tap(0.15);
+    await eventually(async () => (await at()) === start, "a tap on the left side to turn back");
+  });
+
   step("A4 long-press selects text and shows AppReader's toolbar (not Android's Copy menu); highlighting creates a note", async () => {
     // Run again after Android closed the app: the book has to be opened again.
     if (!bookFrame()) {
