@@ -59,12 +59,7 @@ members = '''
   private val shared = java.util.concurrent.ConcurrentLinkedQueue<String>()
   @Volatile private var shareView: WebView? = null
 
-  override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    // Not again when Android recreates the activity (e.g. after rotating).
-    if (savedInstanceState == null) keepShared(intent)
-  }
-
+ON_CREATE
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
@@ -88,6 +83,19 @@ members = '''
     fun takeShared(): String = shared.poll() ?: ""
   }
 '''
+# Keep what started the app. Not again when Android recreates the activity
+# (e.g. after rotating). Tauri's template may already have an onCreate.
+keep = "    // AppReader: a share that started the app (not again when Android recreates it).\n    if (savedInstanceState == null) keepShared(intent)\n"
+existing = re.search(r"override fun onCreate\(savedInstanceState: Bundle\?\)\s*\{[^}]*?super\.onCreate\(savedInstanceState\)\n", k)
+if existing:
+    k = k[: existing.end()] + keep + k[existing.end():]
+    members = members.replace("ON_CREATE\n", "")
+else:
+    members = members.replace("ON_CREATE\n", "  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n" + keep + "  }\n")
+if not re.search(r"class MainActivity\s*:\s*TauriActivity\(\)\s*\{", k):
+    k = re.sub(r"(class MainActivity\s*:\s*TauriActivity\(\))\s*$", r"\1 {\n}", k, count=1, flags=re.M)
 k = re.sub(r"(class MainActivity\s*:\s*TauriActivity\(\)\s*\{)", lambda mm: mm.group(1) + members, k, count=1)
+if k.count("fun onCreate(") != 1 or "keepShared(intent)" not in k:
+    sys.exit("patch_share: couldn't add the share hook to onCreate")
 act.write_text(k)
 print("patch_share: Share → AppReader added")
