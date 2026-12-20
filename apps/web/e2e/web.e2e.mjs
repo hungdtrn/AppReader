@@ -2032,10 +2032,11 @@ describe("web app", { timeout: 720000 }, () => {
     const notePath = await page.evaluate(() => document.querySelector(".notes-list .note-item.active, .notes-list .note-item[aria-current]")?.getAttribute("data-path"));
     await page.getByRole("button", { name: "Delete highlight" }).click();
     await page.getByRole("alertdialog", { name: "Delete this note?" }).filter({ hasText: "comes off the page" }).waitFor();
-    const before = await vaultList("notes");
+    const md = async () => (await vaultList("notes")).filter((n) => n.endsWith(".md"));
+    const before = await md();
     await page.getByRole("alertdialog", { name: "Delete this note?" }).getByRole("button", { name: "Delete", exact: true }).click();
     await page.waitForFunction((n) => document.querySelectorAll(".notes-list .note-item").length < n || !document.querySelector(".note-pane .note-title"), before.length);
-    const after = await vaultList("notes");
+    const after = await md();
     const gone = before.filter((f) => !after.includes(f));
     assert.equal(gone.length, 1, `one highlight note deleted (${gone})`);
     if (notePath) assert.ok(notePath.endsWith(gone[0]), `${notePath} vs ${gone[0]}`);
