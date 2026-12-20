@@ -403,6 +403,7 @@ describe("Android app", { timeout: 600_000 }, () => {
     // What Android's Share menu sends ("title + link" from most apps).
     const share = (text) => `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '${text}' -n ${PKG}/.MainActivity`;
     // The app is open (in a book, even): the link is saved, and the library shows it.
+    await page.locator(".shelf-views button", { hasText: "All" }).click();
     await page.locator(".book", { hasText: "Maps and Territories" }).click();
     await page.locator(".reader-status").waitFor({ state: "detached", timeout: 60_000 });
     await shell(share(`Shared from a phone ${web.url}/articles/shared`));
