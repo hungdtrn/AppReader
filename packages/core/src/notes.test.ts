@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MemoryFS } from "./memory-fs";
-import { NoteGraph, backlinkContext, bodyTags, createNote, describeNote, loadNotes, relink, renameNote } from "./notes";
+import { NoteGraph, backlinkContext, bodyTags, createNote, deleteNote, describeNote, loadNotes, relink, renameNote } from "./notes";
 import { Vault } from "./vault";
 
 async function vaultWith(files: Record<string, string>) {
@@ -156,5 +156,32 @@ describe("notes", () => {
     const h = describeNote("notes/2026-12-19 Every model.md", `---\ntype: highlight\nquote: "${q}"\nchapter: Chapter 2\n---\n> ${q}\n\n## Related\n`);
     expect(h.title).toBe("Every model is a simplification, and the art lies in…");
     expect(h.excerpt).toBe("Chapter 2");
+  });
+  it("N14 deleting a note removes the file and lines that only embed it; other links stay (shown as missing)", async () => {
+    const fs = new MemoryFS();
+    await fs.mkdir("notes");
+    await fs.mkdir("books");
+    await fs.writeText("notes/Idea.md", "---\ntype: note\n---\n# Idea\n");
+    await fs.writeText("notes/A.md", "See [[Idea]] and [[Other]].\n```\n![[Idea]]\n```\n");
+    await fs.writeText("books/Book.md", "---\ntype: document\n---\n# Book\n\n## Highlights\n\n![[Idea]]\n![[Ideas]]\n");
+    const graph = new NoteGraph(await loadNotes(fs));
+    const r = await deleteNote(fs, graph, "notes/Idea.md");
+    expect(await fs.exists("notes/Idea.md")).toBe(false);
+    expect(r.linkedFrom.sort()).toEqual(["books/Book.md", "notes/A.md"]);
+    expect(r.updated).toEqual(["books/Book.md"]);
+    expect(await fs.readText("books/Book.md")).toBe("---\ntype: document\n---\n# Book\n\n## Highlights\n\n![[Ideas]]\n");
+    // A plain link and an embed inside code are left as they were.
+    expect(await fs.readText("notes/A.md")).toBe("See [[Idea]] and [[Other]].\n```\n![[Idea]]\n```\n");
+    const after = new NoteGraph(await loadNotes(fs));
+    expect(after.resolve("Idea")).toBeUndefined();
+  });
+  it("N15 a book's note can't be deleted from the notes; a note already gone is reported", async () => {
+    const fs = new MemoryFS();
+    await fs.mkdir("books");
+    await fs.writeText("books/Book.md", "---\ntype: document\n---\n# Book\n");
+    const graph = new NoteGraph(await loadNotes(fs));
+    await expect(deleteNote(fs, graph, "books/Book.md")).rejects.toThrow(/Library/);
+    expect(await fs.exists("books/Book.md")).toBe(true);
+    await expect(deleteNote(fs, graph, "notes/Nope.md")).rejects.toThrow(/isn't in the vault/);
   });
 });

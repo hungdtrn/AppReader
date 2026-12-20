@@ -330,6 +330,49 @@ export async function renameNote(fs: VaultFS, graph: NoteGraph, path: string, ne
   return { path: target, updated };
 }
 
+export interface DeleteResult {
+  /** Notes that linked here: their [[links]] now show as missing. */
+  linkedFrom: string[];
+  /** Notes changed: a line that only embedded this note (![[name]]) was removed. */
+  updated: string[];
+}
+
+/**
+ * Deletes a note or highlight. Lines that only embed it (a book's list of its
+ * highlights) go too; ordinary [[links]] to it stay and show as missing, as
+ * in Obsidian. A book's or article's note goes with the book, not from here.
+ */
+export async function deleteNote(fs: VaultFS, graph: NoteGraph, path: string): Promise<DeleteResult> {
+  const info = graph.byPath.get(path);
+  if (!info) throw new Error("That note isn't in the vault any more.");
+  if (info.kind === "book" || info.kind === "article") throw new Error("A book's note goes when the book is removed from the Library.");
+  const linkedFrom = graph.notes.filter((n) => n.path !== path && n.links.some((l) => graph.resolve(l) === path)).map((n) => n.path);
+  await fs.remove(path);
+  const name = info.name.toLowerCase();
+  const embedOnly = /^\s*!\[\[([^\]\n|#]+)(?:#[^\]\n|]*)?(?:\|[^\]\n]*)?\]\]\s*$/;
+  const updated: string[] = [];
+  for (const p of linkedFrom) {
+    if (!(await fs.exists(p))) continue;
+    const before = await fs.readText(p);
+    let inCode = false;
+    const after = before
+      .split("\n")
+      .filter((line) => {
+        if (/^\s*```/.test(line)) inCode = !inCode;
+        if (inCode) return true;
+        const m = embedOnly.exec(line);
+        const target = m?.[1]?.trim().toLowerCase();
+        return !(target && (target === name || target.endsWith(`/${name}`)));
+      })
+      .join("\n");
+    if (after !== before) {
+      await fs.writeText(p, after);
+      updated.push(p);
+    }
+  }
+  return { linkedFrom, updated };
+}
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

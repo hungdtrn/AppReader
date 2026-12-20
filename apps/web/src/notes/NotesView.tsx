@@ -3,7 +3,7 @@
 // Links are the [[wikilinks]] written in the notes, so Obsidian shows the
 // same ones. On a phone, the explorer and the note take turns on screen.
 
-import { backlinkContext, createNote, describeNote, loadNotes, NoteGraph, renameNote, type NoteInfo, type NoteKind, type Vault } from "@appreader/core";
+import { backlinkContext, createNote, deleteNote, describeNote, loadNotes, NoteGraph, renameNote, type NoteInfo, type NoteKind, type Vault } from "@appreader/core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { GraphView } from "./GraphView";
@@ -202,6 +202,11 @@ export function NotesView({ vault, synced, onBack, onOpenDocument, onChanged, in
               setFilter("all");
               setOpenPath(null);
             }}
+            onDeleted={async () => {
+              setOpenPath(null);
+              await reload();
+              onChanged();
+            }}
             onRenamed={async (p) => {
               await reload();
               setOpenPath(p);
@@ -279,9 +284,11 @@ interface PaneProps {
   onTag: (tag: string) => void;
   /** The note was renamed (links elsewhere were updated too). */
   onRenamed: (newPath: string) => void;
+  /** The note was deleted. */
+  onDeleted: () => void;
 }
 
-function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, onOpenDocument, onRenamed, onTag }: PaneProps) {
+function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, onOpenDocument, onRenamed, onTag, onDeleted }: PaneProps) {
   const info = graph.byPath.get(path)!;
   const [text, setText] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -293,6 +300,19 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
   const canRename = info.kind === "note" || info.kind === "highlight";
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const remove = async () => {
+    // Nothing typed may be saved after the file is gone (it would come back).
+    clearTimeout(saveTimer.current);
+    pending.current = null;
+    try {
+      await vault.withFile(path, () => deleteNote(vault.fs, graph, path));
+      onDeleted();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -520,6 +540,38 @@ function NotePane({ vault, path, graph, onOpen, onOpenTarget, onClose, onSaved, 
         )}
       </section>
       <LocalGraph graph={graph} path={path} onOpen={onOpen} />
+      {canRename && (
+        <div className="note-delete">
+          {confirmDelete ? (
+            <div role="alertdialog" aria-label="Delete this note?" className="note-delete-confirm">
+              <p>
+                Delete “{info.title}”?{" "}
+                {info.kind === "highlight" ? "The highlight comes off the page in the book too. " : ""}
+                {backlinks.length > 0
+                  ? `${backlinks.length} ${backlinks.length === 1 ? "note links" : "notes link"} here; ${backlinks.length === 1 ? "its link" : "their links"} will show as not written yet.`
+                  : ""}
+              </p>
+              <div className="actions">
+                <button type="button" onClick={() => (setConfirmDelete(false), setDeleteError(null))}>
+                  Cancel
+                </button>
+                <button type="button" className="danger-fill" onClick={() => void remove()}>
+                  Delete
+                </button>
+              </div>
+              {deleteError && (
+                <p role="alert" className="error small">
+                  {deleteError}
+                </p>
+              )}
+            </div>
+          ) : (
+            <button type="button" className="link danger" onClick={() => setConfirmDelete(true)}>
+              {info.kind === "highlight" ? "Delete highlight" : "Delete note"}
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

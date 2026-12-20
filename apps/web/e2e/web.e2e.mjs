@@ -1958,6 +1958,56 @@ describe("web app", { timeout: 720000 }, () => {
     await page.getByRole("button", { name: "← Library" }).click();
     await page.locator(".shelf").waitFor();
   });
+  step("W80b Delete note: asks first, removes the file; links to it show as not written yet; a highlight leaves its book", async () => {
+    await openNotes();
+    await page.getByRole("button", { name: "New note" }).click();
+    const dialog = page.getByRole("dialog", { name: "New note" });
+    await dialog.getByLabel("Title").fill("Scratch idea");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await page.locator(".note-pane .note-title", { hasText: "Scratch idea" }).waitFor();
+    const lossy = await vaultFile("notes", "Lossy summaries.md");
+    await writeVaultFile("notes", "Lossy summaries.md", lossy.replace(/\n*$/, "\n\nSee [[Scratch idea]].\n"));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await noteItem("Lossy summaries").click();
+    await noteItem("Scratch idea").click();
+    await page.getByRole("region", { name: "Backlinks" }).getByRole("button", { name: "Lossy summaries" }).waitFor();
+    // Asks first; Cancel keeps it.
+    await page.getByRole("button", { name: "Delete note" }).click();
+    const confirm = page.getByRole("alertdialog", { name: "Delete this note?" });
+    await confirm.filter({ hasText: "1 note links here" }).waitFor();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    assert.ok((await vaultList("notes")).includes("Scratch idea.md"), "Cancel keeps the note");
+    await page.getByRole("button", { name: "Delete note" }).click();
+    await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.locator(".note-pane .note-title", { hasText: "Scratch idea" }).waitFor({ state: "detached" });
+    assert.ok(!(await vaultList("notes")).includes("Scratch idea.md"), "the file is gone");
+    await noteItem("Scratch idea").waitFor({ state: "detached", timeout: 5000 });
+    await page.waitForTimeout(1200);
+    assert.ok(!(await vaultList("notes")).includes("Scratch idea.md"), "nothing typed brought it back");
+    // The link is kept, and shows as a note not written yet.
+    await noteItem("Lossy summaries").click();
+    await page.locator(".note-body a.wikilink.missing", { hasText: "Scratch idea" }).waitFor();
+
+    // A highlight: its book's list of highlights loses it too.
+    await page.getByRole("radio", { name: "Highlights" }).click();
+    const item = page.locator(".notes-list .note-item").first();
+    await item.click();
+    const notePath = await page.evaluate(() => document.querySelector(".notes-list .note-item.active, .notes-list .note-item[aria-current]")?.getAttribute("data-path"));
+    await page.getByRole("button", { name: "Delete highlight" }).click();
+    await page.getByRole("alertdialog", { name: "Delete this note?" }).filter({ hasText: "comes off the page" }).waitFor();
+    const before = await vaultList("notes");
+    await page.getByRole("alertdialog", { name: "Delete this note?" }).getByRole("button", { name: "Delete", exact: true }).click();
+    await page.waitForFunction((n) => document.querySelectorAll(".notes-list .note-item").length < n || !document.querySelector(".note-pane .note-title"), before.length);
+    const after = await vaultList("notes");
+    const gone = before.filter((f) => !after.includes(f));
+    assert.equal(gone.length, 1, `one highlight note deleted (${gone})`);
+    if (notePath) assert.ok(notePath.endsWith(gone[0]), `${notePath} vs ${gone[0]}`);
+    const name = gone[0].replace(/\.md$/, "");
+    for (const f of await vaultList("books")) assert.ok(!(await vaultFile("books", f)).includes(`![[${name}]]`), `${f} no longer embeds the highlight`);
+    await page.getByRole("radio", { name: "All" }).click();
+    await page.getByRole("button", { name: "← Library" }).click();
+    await page.locator(".shelf").waitFor();
+  });
   step("W81 closing a book while it is still opening never breaks the app", async () => {
     const before = problems.length;
     for (let i = 0; i < 4; i++) {
